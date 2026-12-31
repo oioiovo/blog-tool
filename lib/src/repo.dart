@@ -19,8 +19,19 @@ class BlogRepo {
 
   // ---------- 仓库定位 ----------
 
-  /// 依次尝试：环境变量 BLOG_REPO → 上次选择 → 当前目录向上 → 可执行文件向上。
-  static Future<BlogRepo?> locate({String? authorizedPath}) async {
+  // macOS 沙盒允许查询目录是否存在，即使没有读取文件的权限。
+  // 路径提示只用于文件选择器，启动只使用已恢复授权的目录。
+  static Future<BlogRepo?> locate({
+    String? authorizedPath,
+    bool? requireGrant,
+  }) async {
+    if (requireGrant ?? Platform.isMacOS) {
+      if (authorizedPath == null || !canOpenRepository(authorizedPath)) {
+        return null;
+      }
+      return BlogRepo(authorizedPath);
+    }
+
     final env = Platform.environment['BLOG_REPO'];
     if (env != null && env.isNotEmpty && _looksLikeRepo(env)) {
       return BlogRepo(p.normalize(env));
@@ -45,6 +56,23 @@ class BlogRepo {
     if (sibling != null && _looksLikeRepo(sibling)) return BlogRepo(sibling);
 
     return null;
+  }
+
+  static bool canOpenRepository(String root) {
+    if (!isValidRoot(root)) return false;
+    try {
+      final git = p.join(root, '.git');
+      final head = File(p.join(git, 'HEAD'));
+      if (!head.existsSync() || head.readAsStringSync().trim().isEmpty) {
+        return false;
+      }
+      // 验证实际写权限，不触碰索引、分支及用户文件。
+      final probe = Directory(git).createTempSync('blog-admin-access-');
+      probe.deleteSync();
+      return true;
+    } on FileSystemException {
+      return false;
+    }
   }
 
   static String? buildRootHint(String executable) {

@@ -47,7 +47,9 @@ class MainFlutterWindow: NSWindow {
         guard let path = call.arguments as? String else { result(false); return }
         do {
           try self.remember(URL(fileURLWithPath: path, isDirectory: true))
-          result(true)
+          self.activeRepository?.stopAccessingSecurityScopedResource()
+          self.activeRepository = nil
+          result(self.restore() != nil)
         } catch {
           result(false)
         }

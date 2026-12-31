@@ -9,7 +9,8 @@ import 'site_view.dart';
 import 'ui.dart';
 
 class AppShell extends StatefulWidget {
-  const AppShell({super.key, required this.repo});
+  const AppShell({super.key, required this.repo, this.onReselect});
+  final VoidCallback? onReselect;
 
   final BlogRepo repo;
 
@@ -51,7 +52,13 @@ class _AppShellState extends State<AppShell> {
         _ws = workspace;
       }
     } catch (e) {
-      _error = e.toString();
+      final message = e.toString();
+      _error =
+          message.contains('Operation not permitted') ||
+              message.contains('Permission denied') &&
+                  message.contains('working directory')
+          ? '无法访问仓库目录，请重新选择并授权。\n${widget.repo.root}'
+          : message;
     } finally {
       if (mounted) setState(() => _busy = false);
     }
@@ -173,6 +180,11 @@ class _AppShellState extends State<AppShell> {
                 mainAxisSize: MainAxisSize.min,
                 children: [
                   SelectableText(_error!),
+                  if (widget.onReselect != null)
+                    FilledButton(
+                      onPressed: widget.onReselect,
+                      child: const Text('重新选择并授权仓库'),
+                    ),
                   TextButton(
                     onPressed: () {
                       setState(() => _busy = true);

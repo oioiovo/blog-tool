@@ -60,7 +60,12 @@ class _BootGateState extends State<BootGate> {
         }
         final repo = snapshot.data;
         if (repo == null) return _RepoPicker(onPicked: _use);
-        return AppShell(repo: repo);
+        return AppShell(
+          repo: repo,
+          onReselect: () {
+            setState(() => _future = Future<BlogRepo?>.value(null));
+          },
+        );
       },
     );
   }
@@ -102,7 +107,8 @@ class _RepoPicker extends StatelessWidget {
     final uri = await FilePicker.pickDirectory(
       dialogTitle: '选择博客仓库根目录',
       initialDirectory: Platform.isMacOS
-          ? BlogRepo.buildRootHint(Platform.resolvedExecutable)
+          ? Platform.environment['BLOG_REPO'] ??
+                BlogRepo.buildRootHint(Platform.resolvedExecutable)
           : null,
     );
     if (uri == null) return;
@@ -113,6 +119,12 @@ class _RepoPicker extends StatelessWidget {
       return;
     }
     if (Platform.isMacOS) {
+      if (!BlogRepo.canOpenRepository(path)) {
+        if (context.mounted) {
+          showToast(context, '无法读写 .git，请授权博客主仓库根目录，勿选择工具目录或子目录');
+        }
+        return;
+      }
       final saved = await _repository.invokeMethod<bool>('remember', path);
       if (saved != true && context.mounted) {
         showToast(context, '本次可以访问仓库，下次启动可能需要重新授权');
@@ -139,7 +151,7 @@ class _RepoPicker extends StatelessWidget {
               const SizedBox(height: 10),
               Text(
                 Platform.isMacOS
-                    ? '请选择同时包含 content/posts 和 config 的博客根目录。\n授权后，应用会记住这个目录。'
+                    ? '请选择包含 .git、content/posts 和 config 的博客根目录。\n授权后，应用会记住这个目录。'
                     : '需要包含 content/posts 与 config 目录的仓库根目录。\n'
                           '也可以用环境变量 BLOG_REPO 指定。',
                 textAlign: TextAlign.center,
