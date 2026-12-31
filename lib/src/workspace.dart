@@ -5,6 +5,7 @@ import 'dart:io';
 import 'package:path/path.dart' as p;
 
 import 'doc.dart';
+import 'git_executable.dart';
 import 'merge_content.dart';
 import 'repo.dart';
 
@@ -49,11 +50,13 @@ class _Git {
     List<int> accept = const [0],
     bool raw = false,
   }) async {
+    final executable = await gitExecutable;
     final process = await Process.start(
-      Platform.isMacOS ? '/usr/bin/git' : 'git',
+      executable,
       ['--literal-pathspecs', '-c', 'core.quotepath=false', ...args],
       workingDirectory: root,
       environment: {
+        ...gitEnvironment(executable),
         'GIT_TERMINAL_PROMPT': '0',
         'GIT_MERGE_AUTOEDIT': 'no',
         'GIT_INDEX_FILE': ?index,

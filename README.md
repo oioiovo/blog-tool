@@ -2,6 +2,10 @@
 
 配套站点为 [oioiovo/blog](https://github.com/oioiovo/blog)。工具和博客分开维护。请打开已有的博客 Git 仓库，勿选择工具源码目录。需要支持 `git merge-tree --write-tree` 的 Git 和已配置的 `origin/main`。macOS 首次启动如提示授权，请选择同时包含 `.git`、`content/posts` 和 `config` 的仓库根目录。远端读写沿用系统 Git 的凭据，应用不保存密码。
 
+## macOS 的 Git 环境
+
+应用保留 App Sandbox，直接检测 Command Line Tools、Xcode 和 Homebrew 安装的 Git。若提示找不到可用 Git，请在终端执行 `xcode-select --install` 完成安装，再重启应用。
+
 ## 本地写作
 
 首次打开时，应用从已有的 `origin/main` 创建 `blog-admin/workspace` 分支。它使用同一仓库的关联工作树，位于 Git 公共目录下的 `blog-admin/workspace`。没有远端跟踪引用时从当前提交开始。应用不会自动克隆仓库、切换 IDE 的分支或暂存开发目录的修改。开发目录中尚未提交的文章也不会自动导入。
