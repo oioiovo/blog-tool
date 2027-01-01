@@ -2,6 +2,7 @@ import 'package:blog_admin/src/adaptive_header.dart';
 import 'dart:io';
 
 import 'package:blog_admin/src/app_shell.dart';
+import 'package:blog_admin/src/posts_view.dart';
 import 'package:blog_admin/src/repo.dart';
 import 'package:blog_admin/src/ui.dart';
 import 'package:flutter/gestures.dart';
@@ -144,6 +145,14 @@ void main() {
     expect(recovery.listSync(), hasLength(1));
     await tester.tap(find.text('README.md'));
     await tester.pumpAndSettle();
+    await tester.tap(find.text('Hello World').last);
+    await tester.pumpAndSettle();
+    expect(find.text('草稿标题'), findsOneWidget);
+    expect(find.byTooltip('未保存'), findsWidgets);
+    await tester.tap(find.byTooltip('关闭标签').first);
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('保留草稿并关闭'));
+    await tester.pumpAndSettle();
     await tester.tap(find.text('Hello World'));
     await tester.pumpAndSettle();
     await tester.tap(find.text('恢复到编辑器'));
@@ -152,6 +161,92 @@ void main() {
     await tester.tap(find.text('保存'));
     await tester.pumpAndSettle();
     expect(recovery.listSync(), isEmpty);
+  });
+
+  testWidgets('恢复一篇文章只更新相应标签，后台修改仍会阻止同步', (tester) async {
+    await pumpApp(tester);
+    await tester.tap(find.text('Hello World'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('README.md'));
+    await tester.pumpAndSettle();
+    final field = find.byWidgetPredicate(
+      (w) => w is TextField && w.controller is MarkdownController,
+    );
+    await tester.enterText(field, '未保存的 README');
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Hello World').last);
+    await tester.pumpAndSettle();
+    final view = tester.state<PostsViewState>(find.byType(PostsView));
+    expect(view.dirty, isTrue);
+    expect(view.canRestore('content/README.md'), isFalse);
+    const path = 'content/posts/notes/hello.md';
+    expect(view.canRestore(path), isTrue);
+    File(
+      p.join(tmp.path, path),
+    ).writeAsStringSync('---\ntitle: 旧版本\n---\n旧的正文');
+    view.refreshArticle(path);
+    await tester.pumpAndSettle();
+    expect(tester.widget<TextField>(field).controller!.text, '旧的正文');
+    await tester.tap(find.text('README'));
+    await tester.pumpAndSettle();
+    expect(tester.widget<TextField>(field).controller!.text, '未保存的 README');
+  });
+
+  testWidgets('大纲支持选中标题并定位正文', (tester) async {
+    await pumpApp(tester);
+    await tester.tap(find.text('Hello World'));
+    await tester.pumpAndSettle();
+    final field = find.byWidgetPredicate(
+      (w) => w is TextField && w.controller is MarkdownController,
+    );
+    const body = '# 章一\n\n正文\n\n## 第二节\n\n文本';
+    await tester.enterText(field, body);
+    await tester.pumpAndSettle();
+    await tester.tap(find.byTooltip('文章大纲'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('第二节').last);
+    await tester.pumpAndSettle();
+    expect(
+      tester.widget<TextField>(field).controller!.selection.baseOffset,
+      body.indexOf('##'),
+    );
+  });
+
+  testWidgets('移入回收站后原文可恢复', (tester) async {
+    await pumpApp(tester);
+    await tester.tap(find.text('Hello World'), buttons: kSecondaryButton);
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('删除'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('移入回收站'));
+    await tester.pumpAndSettle();
+    expect(find.text('Hello World'), findsNothing);
+    await tester.tap(find.byTooltip('回收站'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.byTooltip('恢复文章'));
+    await tester.pumpAndSettle();
+    expect(find.text('Hello World'), findsOneWidget);
+  });
+
+  test('删除分类时逐篇备份，遇到同名文件拒绝覆盖，允许永久清理', () {
+    final repo = BlogRepo(
+      tmp.path,
+      drafts: Directory(p.join(tmp.path, 'recovery')),
+    );
+    final input = File(repo.postFile('notes', 'hello'));
+    final bytes = input.readAsBytesSync();
+    repo.deleteDir('android');
+    final item = repo.trash.single;
+    expect(input.existsSync(), isFalse);
+    input.writeAsStringSync('new');
+    expect(() => repo.restoreTrash(item), throwsA(isA<FileSystemException>()));
+    expect(input.readAsStringSync(), 'new');
+    input.deleteSync();
+    repo.restoreTrash(item);
+    expect(input.readAsBytesSync(), bytes);
+    repo.deletePost('notes', 'hello');
+    repo.purgeTrash(repo.trash.single);
+    expect(repo.trash, isEmpty);
   });
 
   test('按分类构建树，移动仅更新分类，显式根分类覆盖物理路径', () {

@@ -147,6 +147,7 @@ class Workspace {
     _git.root,
     drafts: Directory(p.join(data.path, 'drafts')),
   );
+  String? pendingConflict;
   String status = '本地模式';
   List<String> changes = [];
   bool get usesDrafts => File(p.join(data.path, 'sync-drafts')).existsSync();
@@ -345,8 +346,10 @@ class Workspace {
           await _merge(await _git.ref(_draft), resolve, main: false);
         }
       }
+      pendingConflict = null;
       status = '已同步';
     } catch (e) {
+      if (e is PendingConflict) pendingConflict = e.path;
       status = e is PendingConflict ? '冲突待处理' : '未同步';
       rethrow;
     } finally {
@@ -652,7 +655,7 @@ class Workspace {
     return paths;
   }
 
-  Future<void> publish(Set<String> selected, String reviewed) async {
+  Future<String> publish(Set<String> selected, String reviewed) async {
     await checkpoint();
     final base = await _git.ref(_main);
     final head = await _git.ref('HEAD');
@@ -675,6 +678,7 @@ class Workspace {
     await _git.run(['push', 'origin', '$commit:refs/heads/main']);
     await _link(head, commit);
     status = '已推送 main';
+    return commit;
   }
 
   Future<String> get revision => _git.ref('HEAD');
@@ -713,6 +717,45 @@ class Workspace {
     } on FormatException catch (e) {
       throw SyncProblem(e.message);
     }
+  }
+
+  Future<List<(String, String)>> postHistory(String path) async {
+    final raw = await _git.run([
+      'log',
+      '--first-parent',
+      '--diff-filter=AM',
+      '-50',
+      '--date=format-local:%Y-%m-%d %H:%M',
+      '--format=%H %ad · %s',
+      '--',
+      path,
+    ]);
+    return [
+      for (final line in raw.split('\n'))
+        if (line.contains(' '))
+          (line.split(' ').first, line.substring(line.indexOf(' ') + 1)),
+    ];
+  }
+
+  Future<String> postVersion(String path, String ref) {
+    if (!path.startsWith('content/posts/') ||
+        !path.endsWith('.md') ||
+        path.split('/').contains('..') ||
+        !RegExp(r'^[0-9a-f]{40,64}$').hasMatch(ref)) {
+      throw SyncProblem('文章路径或版本无效');
+    }
+    return _git.run(['show', '$ref:$path'], raw: true);
+  }
+
+  Future<void> restorePost(String path, String ref) async {
+    final raw = await postVersion(path, ref);
+    await checkpoint();
+    final file = File(p.join(repo.root, path));
+    if (!file.existsSync()) throw SyncProblem('文章已删除，请从回收站恢复');
+    final temp = File(p.join(data.path, 'restore-post.tmp'));
+    temp.writeAsStringSync(raw, flush: true);
+    temp.renameSync(file.path);
+    await checkpoint();
   }
 
   Future<List<(String, String)>> history() async {
@@ -766,5 +809,6 @@ class Workspace {
 }
 
 class PendingConflict extends SyncProblem {
-  PendingConflict(String path) : super('冲突待处理：$path。再次同步可继续处理');
+  final String path;
+  PendingConflict(this.path) : super('冲突待处理：$path。再次同步可继续处理');
 }

@@ -189,9 +189,83 @@ class BlogRepo {
     }
   }
 
+  Directory get _bin =>
+      Directory(p.join(drafts?.parent.path ?? root, '.post-trash'));
+  List<TrashItem> get trash {
+    if (!_bin.existsSync()) return [];
+    final items = <TrashItem>[];
+    for (final file in _bin.listSync(followLinks: false).whereType<File>()) {
+      if (!file.path.endsWith('.json')) continue;
+      final data = jsonDecode(file.readAsStringSync()) as Map;
+      items.add((
+        file: file,
+        dir: data['dir'] as String,
+        slug: data['slug'] as String,
+        time: file.lastModifiedSync(),
+        bytes: base64Decode(data['body']),
+      ));
+    }
+    return items..sort((a, b) => b.time.compareTo(a.time));
+  }
+
   void deletePost(String dir, String fileSlug) {
     final file = File(postFile(dir, fileSlug));
-    if (file.existsSync()) file.deleteSync();
+    if (!file.existsSync()) return;
+    _bin.createSync(recursive: true);
+    final key =
+        '${DateTime.now().microsecondsSinceEpoch}-${Random.secure().nextInt(1 << 30)}';
+    final temp = File(p.join(_bin.path, '$key.tmp'));
+    temp.writeAsStringSync(
+      jsonEncode({
+        'dir': dir,
+        'slug': fileSlug,
+        'body': base64Encode(file.readAsBytesSync()),
+      }),
+      flush: true,
+    );
+    temp.renameSync(p.join(_bin.path, '$key.json'));
+    file.deleteSync();
+  }
+
+  void restoreTrash(TrashItem item) {
+    final file = File(postFile(item.dir, item.slug));
+    final doc = PostDoc(
+      dir: item.dir,
+      fileSlug: item.slug,
+      meta: splitFrontmatter(
+        utf8.decode(item.bytes, allowMalformed: true),
+      ).meta,
+      content: '',
+    );
+    if (file.existsSync() ||
+        readTree().allDirs
+            .expand((d) => d.files)
+            .any((f) => f.slug == doc.slug)) {
+      throw const FileSystemException('文件或文章 ID 已存在，未覆盖现有文章');
+    }
+    file.parent.createSync(recursive: true);
+    file.createSync(exclusive: true);
+    try {
+      file.writeAsBytesSync(item.bytes, flush: true);
+    } catch (_) {
+      file.deleteSync();
+      rethrow;
+    }
+    item.file.deleteSync();
+  }
+
+  File? draftFile(String path) => drafts == null
+      ? null
+      : File(
+          p.join(drafts!.path, '${base64Url.encode(utf8.encode(path))}.json'),
+        );
+
+  void purgeTrash(TrashItem item) {
+    if (!File(postFile(item.dir, item.slug)).existsSync()) {
+      final draft = draftFile('${item.dir}/${item.slug}');
+      if (draft != null && draft.existsSync()) draft.deleteSync();
+    }
+    item.file.deleteSync();
   }
 
   // 只改分类行，避免重新序列化其他元数据与正文。
@@ -373,3 +447,11 @@ class BlogRepo {
     }
   }
 }
+
+typedef TrashItem = ({
+  File file,
+  String dir,
+  String slug,
+  DateTime time,
+  List<int> bytes,
+});

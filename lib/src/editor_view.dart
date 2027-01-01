@@ -8,6 +8,7 @@ import 'package:flutter/services.dart';
 import 'package:flutter_markdown/flutter_markdown.dart';
 
 import 'doc.dart';
+import 'outline.dart';
 import 'repo.dart';
 import 'ui.dart';
 
@@ -23,10 +24,13 @@ class EditorView extends StatefulWidget {
     required this.onToast,
     required this.onImagesChanged,
     this.doc,
+    this.onDirty,
+    this.onHistory,
     this.newDir = '',
     this.readme = false,
   });
 
+  final VoidCallback? onDirty, onHistory;
   final BlogRepo repo;
   final VoidCallback onToggle;
 
@@ -66,7 +70,11 @@ class EditorViewState extends State<EditorView> {
     _content,
   ];
   late List<String> _saved;
-  void _snapshot() => _saved = [for (final c in _fields) c.text];
+  void _snapshot() {
+    _saved = [for (final c in _fields) c.text];
+    _wasDirty = false;
+  }
+
   void updateTitle(String title) {
     _saved[_fields.indexOf(_title)] = title;
     _title.text = title;
@@ -82,6 +90,24 @@ class EditorViewState extends State<EditorView> {
   late final File? _draft;
   List<String>? _recover;
   List<String> get _values => [for (final c in _fields) c.text];
+  bool saveDraftForClose() {
+    if (_draft == null || _recover != null) {
+      widget.onToast('请先保存或处理自动草稿');
+      return false;
+    }
+    _persist();
+    try {
+      if (_draft.existsSync() &&
+          _draft.readAsStringSync() == jsonEncode(_values)) {
+        return true;
+      }
+    } on FileSystemException {
+      // 保留标签以免丢失内容。
+    }
+    widget.onToast('草稿写入失败，已保留标签');
+    return false;
+  }
+
   void _persist() {
     final file = _draft;
     if (file == null || _recover != null) return;
@@ -129,16 +155,19 @@ class EditorViewState extends State<EditorView> {
     _dir = TextEditingController(text: doc?.category ?? widget.newDir);
     _content = MarkdownController(text: doc?.content ?? '');
     _snapshot();
-    final folder = widget.repo.drafts;
-    final id = base64Url.encode(
-      utf8.encode(widget.readme ? 'README' : '${doc?.dir}/${doc?.fileSlug}'),
+    _draft = widget.repo.draftFile(
+      widget.readme ? 'README' : '${doc?.dir}/${doc?.fileSlug}',
     );
-    _draft = folder == null ? null : File('${folder.path}/$id.json');
     if (_draft?.existsSync() ?? false) {
       try {
         final values = (jsonDecode(_draft!.readAsStringSync()) as List)
             .cast<String>();
-        if (values.length == _fields.length) _recover = values;
+        if (values.length == _fields.length) {
+          _recover = values;
+          WidgetsBinding.instance.addPostFrameCallback((_) {
+            if (mounted) widget.onDirty?.call();
+          });
+        }
       } on FormatException {
         /* 保留损坏的文件以便手动恢复 */
       }
@@ -161,11 +190,45 @@ class EditorViewState extends State<EditorView> {
     _tags.dispose();
     _summary.dispose();
     _dir.dispose();
+    _bodyFocus.dispose();
     _content.dispose();
     super.dispose();
   }
 
+  final _bodyFocus = FocusNode();
+  final _textKey = GlobalKey();
+  bool _wasDirty = false;
+  bool get pendingRecovery => _recover != null;
+
+  Future<void> navigateOutline() async {
+    final offset = await showOutline(context, _content.text);
+    if (offset == null || !mounted) return;
+    if (_preference == EditorMode.preview) {
+      setState(() => _preference = EditorMode.edit);
+    }
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (!mounted) return;
+      _bodyFocus.requestFocus();
+      _content.selection = TextSelection.collapsed(offset: offset);
+      void reveal(Element element) {
+        if (element is StatefulElement && element.state is EditableTextState) {
+          (element.state as EditableTextState).bringIntoView(
+            TextPosition(offset: offset),
+          );
+        } else {
+          element.visitChildren(reveal);
+        }
+      }
+
+      _textKey.currentContext?.visitChildElements(reveal);
+    });
+  }
+
   void _onContentChanged() {
+    if (_dirty != _wasDirty) {
+      _wasDirty = _dirty;
+      widget.onDirty?.call();
+    }
     _timer?.cancel();
     _timer = Timer(const Duration(milliseconds: 450), _persist);
     if (mounted) setState(() {});
@@ -257,11 +320,19 @@ class EditorViewState extends State<EditorView> {
       widget.onToast('尚未保存的文章无需删除');
       return;
     }
-    final ok = await confirmDialog(context, '删除文章 "${doc.fileSlug}.md"？');
+    if (dirty || pendingRecovery) {
+      widget.onToast('请先处理草稿并保存文章');
+      return;
+    }
+    final ok = await confirmDialog(
+      context,
+      '将《${doc.title}》移入回收站？',
+      action: '移入回收站',
+    );
     if (!ok) return;
     try {
       widget.repo.deletePost(doc.dir, doc.fileSlug);
-      widget.onToast('已删除');
+      widget.onToast('已移入回收站');
       widget.onDeleted();
     } catch (e) {
       widget.onToast('删除失败：$e');
@@ -334,6 +405,7 @@ class EditorViewState extends State<EditorView> {
                                 if (await confirmDialog(context, '放弃这份自动草稿？') &&
                                     mounted) {
                                   setState(() => _recover = null);
+                                  widget.onDirty?.call();
                                   _persist();
                                 }
                               },
@@ -467,8 +539,17 @@ class EditorViewState extends State<EditorView> {
             if (!widget.readme)
               PopupMenuButton<String>(
                 icon: const Icon(Icons.more_horiz),
-                onSelected: (_) => _delete(),
+                tooltip: '文章操作',
+                onSelected: (action) {
+                  if (action == 'history') {
+                    widget.onHistory?.call();
+                  } else {
+                    _delete();
+                  }
+                },
                 itemBuilder: (_) => [
+                  if (widget.onHistory != null)
+                    const PopupMenuItem(value: 'history', child: Text('文章历史')),
                   const PopupMenuItem(
                     value: 'delete',
                     child: Text('删除文章', style: TextStyle(color: Tone.danger)),
@@ -731,6 +812,8 @@ class EditorViewState extends State<EditorView> {
 
   Widget _editorPane() {
     return TextField(
+      key: _textKey,
+      focusNode: _bodyFocus,
       controller: _content,
       maxLines: null,
       expands: true,

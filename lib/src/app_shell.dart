@@ -1,4 +1,6 @@
 import 'adaptive_header.dart';
+import 'deployment.dart';
+import 'recovery.dart';
 import 'github_account.dart';
 import 'workspace.dart';
 import 'sync_dialogs.dart';
@@ -25,7 +27,8 @@ class _AppShellState extends State<AppShell> {
   Workspace? _ws;
   bool _busy = false;
   String? _error;
-  var _posts = GlobalKey<PostsViewState>();
+  String? _deployment;
+  final _posts = GlobalKey<PostsViewState>();
   var _site = GlobalKey<SiteViewState>();
   bool get _dirty =>
       (_posts.currentState?.dirty ?? false) ||
@@ -101,7 +104,7 @@ class _AppShellState extends State<AppShell> {
         setState(() {
           _busy = false;
           if (changed) {
-            _posts = GlobalKey<PostsViewState>();
+            _posts.currentState?.reload();
             _site = GlobalKey<SiteViewState>();
           }
         });
@@ -147,7 +150,7 @@ class _AppShellState extends State<AppShell> {
       return;
     }
     if (!await _account()) return;
-    await ws.publish(paths, reviewed);
+    _deployment = await ws.publish(paths, reviewed);
     _toast('已推送到 main，网站将由 GitHub Pages 部署');
   }
 
@@ -215,6 +218,25 @@ class _AppShellState extends State<AppShell> {
               children: [
                 PostsView(
                   key: _posts,
+                  workspace: _ws,
+                  onHistory: _ws == null
+                      ? null
+                      : (path) => _run((ws) async {
+                          final ref = await postVersionDialog(
+                            context,
+                            ws,
+                            path,
+                          );
+                          if (ref == null || !mounted) return;
+                          final posts = _posts.currentState;
+                          if (posts == null || !posts.canRestore(path)) {
+                            _toast('请先保存此文章或处理自动草稿');
+                            return;
+                          }
+                          await ws.restorePost(path, ref);
+                          if (posts.mounted) posts.refreshArticle(path);
+                          _toast('文章已恢复到本地');
+                        }, reload: false),
                   repo: repo,
                   onToast: _toast,
                   onChanged: _saveVersion,
@@ -253,6 +275,13 @@ class _AppShellState extends State<AppShell> {
                 : 'GitHub 已连接',
             onAction: _handleAction,
           ),
+          if (_deployment case final sha?)
+            DeploymentBar(
+              key: ValueKey(sha),
+              sha: sha,
+              lookup: (id) => fetchDeployment(id, token: widget.account?.token),
+              onDismiss: () => setState(() => _deployment = null),
+            ),
           if (_error != null && _ws != null)
             Container(
               color: Tone.accent.withValues(alpha: 0.2),

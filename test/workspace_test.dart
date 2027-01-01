@@ -73,6 +73,24 @@ void main() {
     expect(await git(origin, ['rev-parse', 'main']), isNot(old));
   });
 
+  test('单篇恢复保留其他文章和旧版本，不发布到远端', () async {
+    final ws = await openDevice(a);
+    const path = 'content/posts/one.md';
+    final original = (await ws.postHistory(path)).first.$1;
+    final one = file(ws.repo.root, 'one'), two = file(ws.repo.root, 'two');
+    one.writeAsStringSync(post('changed'));
+    two.writeAsStringSync(post('other'));
+    await ws.checkpoint();
+    final latest = await ws.revision;
+    expect(ws.changes, contains(path));
+    await ws.restorePost(path, original);
+    expect(one.readAsStringSync(), post('start'));
+    expect(two.readAsStringSync(), post('other'));
+    expect(ws.changes, isNot(contains(path)));
+    expect(await ws.postVersion(path, latest), post('changed'));
+    expect(await git(origin, ['rev-parse', 'main']), original);
+  });
+
   test('本地版本、草稿与部分发布不影响开发分支', () async {
     file(a, 'one').writeAsStringSync('开发修改');
     await git(a, ['add', '.']);

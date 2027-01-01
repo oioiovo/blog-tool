@@ -9,6 +9,8 @@ import 'directory_picker.dart';
 import 'new_post_dialog.dart';
 import 'editor_view.dart';
 import 'repo.dart';
+import 'workspace.dart';
+import 'recovery.dart';
 import 'ui.dart';
 
 class _DragData {
@@ -39,8 +41,12 @@ class PostsView extends StatefulWidget {
     required this.repo,
     required this.onToast,
     required this.onChanged,
+    this.workspace,
+    this.onHistory,
   });
 
+  final Workspace? workspace;
+  final ValueChanged<String>? onHistory;
   final BlogRepo repo;
   final ValueChanged<String> onToast;
 
@@ -51,9 +57,124 @@ class PostsView extends StatefulWidget {
   State<PostsView> createState() => PostsViewState();
 }
 
+class _OpenPost {
+  _OpenPost(this.doc, this.readme);
+  PostDoc doc;
+  final bool readme;
+  final key = GlobalKey<EditorViewState>();
+  final anchor = GlobalKey();
+  String get path =>
+      readme ? 'content/README.md' : _postPath(doc.dir, doc.fileSlug);
+  bool get dirty => key.currentState?.dirty ?? false;
+  bool get pending => key.currentState?.pendingRecovery ?? false;
+}
+
+String _postPath(String dir, String slug) =>
+    ['content/posts', if (dir.isNotEmpty) dir, '$slug.md'].join('/');
+
 class PostsViewState extends State<PostsView> {
-  var _editorKey = GlobalKey<EditorViewState>();
-  (bool, String?, String?)? _opened;
+  final _tabs = <String, _OpenPost>{};
+  _OpenPost? _active;
+  PostDoc? get _doc => _active?.doc;
+  bool get _readme => _active?.readme ?? false;
+
+  void _activate(_OpenPost tab) {
+    FocusManager.instance.primaryFocus?.unfocus();
+    _active = _tabs.putIfAbsent(tab.path, () => tab);
+    _drawerOpen = false;
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      final target = _active?.anchor.currentContext;
+      if (mounted && target != null) {
+        Scrollable.ensureVisible(target, alignment: 0.5);
+      }
+    });
+  }
+
+  final _draftPaths = <String>{};
+  void _removeTab(String path) {
+    final removed = _tabs.remove(path);
+    if (removed != null && (removed.dirty || removed.pending)) {
+      _draftPaths.add(path);
+    }
+    if (removed == _active) {
+      _active = _tabs.values.lastOrNull;
+      if (_active != null) _activate(_active!);
+    }
+  }
+
+  Future<void> _close(_OpenPost tab) async {
+    if (tab.dirty) {
+      if (!await confirmDialog(
+            context,
+            '《${tab.readme ? "README" : tab.doc.title}》尚未保存，关闭后保留本机自动草稿？',
+            action: '保留草稿并关闭',
+          ) ||
+          !mounted) {
+        return;
+      }
+      if (!(tab.key.currentState?.saveDraftForClose() ?? false)) return;
+    }
+    setState(() => _removeTab(tab.path));
+  }
+
+  bool canRestore(String path) {
+    final tab = _tabs[path];
+    return tab == null || (!tab.dirty && !tab.pending);
+  }
+
+  void refreshArticle(String path) {
+    final tab = _tabs[path];
+    setState(() {
+      if (tab != null) {
+        final replacement = _OpenPost(
+          widget.repo.readPost(tab.doc.dir, tab.doc.fileSlug),
+          false,
+        );
+        _tabs[path] = replacement;
+        if (_active == tab) _active = replacement;
+        _expandPath(replacement.doc.category);
+      }
+      _load();
+    });
+  }
+
+  void reload() {
+    final current = _active?.path;
+    setState(() {
+      _load();
+      final paths = {
+        for (final folder in _tree.allDirs)
+          for (final f in folder.files) _postPath(f.dir, f.fileSlug),
+      };
+      for (final tab in _tabs.values.toList()) {
+        if (tab.readme) {
+          tab.doc.content = widget.repo.readReadme();
+          _tabs[tab.path] = _OpenPost(tab.doc, true);
+        } else if (paths.contains(tab.path)) {
+          _tabs[tab.path] = _OpenPost(
+            widget.repo.readPost(tab.doc.dir, tab.doc.fileSlug),
+            false,
+          );
+        } else {
+          _tabs.remove(tab.path);
+        }
+      }
+      _active = _tabs[current] ?? _tabs.values.lastOrNull;
+    });
+  }
+
+  Future<void> _trash() async {
+    try {
+      if (await openBin(context, widget.repo) && mounted) {
+        _refresh();
+        widget.onChanged();
+        widget.onToast('已恢复到原目录');
+      }
+    } catch (e) {
+      widget.onToast('回收站读取失败：$e');
+    }
+  }
+
   bool _collapsed = false;
   bool _drawerOpen = false;
 
@@ -68,7 +189,7 @@ class PostsViewState extends State<PostsView> {
     super.dispose();
   }
 
-  bool get dirty => _editorKey.currentState?.dirty ?? false;
+  bool get dirty => _tabs.values.any((tab) => tab.dirty);
   void _toggle(bool overlay) => setState(() {
     if (overlay) {
       _drawerOpen = !_drawerOpen;
@@ -82,9 +203,6 @@ class PostsViewState extends State<PostsView> {
   bool _didInitialExpand = false;
   List<String> _images = const <String>[];
 
-  PostDoc? _doc;
-  bool _readme = false;
-
   @override
   void initState() {
     super.initState();
@@ -94,6 +212,17 @@ class PostsViewState extends State<PostsView> {
   void _load() {
     final tree = widget.repo.readTree();
     _tree = tree;
+    _draftPaths.clear();
+    for (final dir in tree.allDirs) {
+      for (final file in dir.files) {
+        if (widget.repo
+                .draftFile('${file.dir}/${file.fileSlug}')
+                ?.existsSync() ??
+            false) {
+          _draftPaths.add(_postPath(file.dir, file.fileSlug));
+        }
+      }
+    }
     if (!_didInitialExpand) {
       for (final dir in tree.allDirs) {
         if (dir.path.isNotEmpty) _expanded.add(dir.path);
@@ -112,8 +241,7 @@ class PostsViewState extends State<PostsView> {
       final doc = widget.repo.readPost(brief.dir, brief.fileSlug);
       setState(() {
         _drawerOpen = false;
-        _doc = doc;
-        _readme = false;
+        _activate(_OpenPost(doc, false));
       });
     } catch (e) {
       widget.onToast('打开失败：$e');
@@ -123,13 +251,17 @@ class PostsViewState extends State<PostsView> {
   void _openReadme() {
     setState(() {
       _drawerOpen = false;
-      _doc = PostDoc(
-        dir: '',
-        fileSlug: 'README',
-        meta: {},
-        content: widget.repo.readReadme(),
+      _activate(
+        _OpenPost(
+          PostDoc(
+            dir: '',
+            fileSlug: 'README',
+            meta: {},
+            content: widget.repo.readReadme(),
+          ),
+          true,
+        ),
       );
-      _readme = true;
     });
   }
 
@@ -161,8 +293,7 @@ class PostsViewState extends State<PostsView> {
       _expandPath(result.category);
       setState(() {
         _drawerOpen = false;
-        _doc = doc;
-        _readme = false;
+        _activate(_OpenPost(doc, false));
       });
       _refresh();
       widget.onChanged();
@@ -207,16 +338,15 @@ class PostsViewState extends State<PostsView> {
     }
   }
 
-  void _changeCategory(String category) {
-    _doc!.meta['dir'] = category;
-    _editorKey.currentState?.updateCategory(category);
+  void _changeCategory(_OpenPost tab, String category) {
+    tab.doc.meta['dir'] = category;
+    tab.key.currentState?.updateCategory(category);
   }
 
   void _relocate(String dir, String slug, String target) {
     widget.repo.movePost(dir, slug, target);
-    if (!_readme && _doc?.dir == dir && _doc?.fileSlug == slug) {
-      _changeCategory(target);
-    }
+    final tab = _tabs[_postPath(dir, slug)];
+    if (tab != null) _changeCategory(tab, target);
     _expandPath(target);
   }
 
@@ -225,9 +355,11 @@ class PostsViewState extends State<PostsView> {
 
   void _relocateDirectory(String from, String to) {
     widget.repo.renameDir(from, to);
-    final active = _doc?.category;
-    if (!_readme && active != null && _inside(active, from)) {
-      _changeCategory(to + active.substring(from.length));
+    for (final tab in _tabs.values) {
+      final old = tab.doc.category;
+      if (!tab.readme && _inside(old, from)) {
+        _changeCategory(tab, to + old.substring(from.length));
+      }
     }
     for (final path in _expanded.where((s) => _inside(s, from)).toList()) {
       _expanded.remove(path);
@@ -255,15 +387,24 @@ class PostsViewState extends State<PostsView> {
   }
 
   Future<void> _deleteDir(String path) async {
+    final affected = _tabs.values
+        .where((t) => !t.readme && _inside(t.doc.category, path))
+        .toList();
+    if (affected.any((t) => t.dirty || t.pending)) {
+      widget.onToast('请先处理目录内的未保存文章');
+      return;
+    }
     final count = _tree.allDirs.firstWhere((d) => d.path == path).count;
     final ok = await confirmDialog(
       context,
-      '删除目录 "$path" 及其子目录中的全部 $count 篇文章？文件也将被删除。',
+      '删除目录 "$path" 及其子目录中的全部 $count 篇文章？文章将移入本机回收站。',
     );
     if (!mounted || !ok) return;
     try {
       widget.repo.deleteDir(path);
-      if (!_readme && _inside(_doc?.category ?? '', path)) _doc = null;
+      for (final tab in affected) {
+        _removeTab(tab.path);
+      }
       _expanded.removeWhere((s) => _inside(s, path));
       _refresh();
       widget.onChanged();
@@ -274,6 +415,10 @@ class PostsViewState extends State<PostsView> {
   }
 
   Future<void> _renamePost(String dir, String slug) async {
+    if (!canRestore(_postPath(dir, slug))) {
+      widget.onToast('请先保存此文章或处理自动草稿');
+      return;
+    }
     try {
       final doc = widget.repo.readPost(dir, slug);
       final input = await promptText(
@@ -288,9 +433,10 @@ class PostsViewState extends State<PostsView> {
       final current = widget.repo.readPost(dir, slug);
       current.meta['title'] = title;
       widget.repo.writePost(current, oldDir: dir, oldSlug: slug);
-      if (!_readme && _doc?.fileSlug == slug && _doc?.dir == dir) {
-        _doc = current;
-        _editorKey.currentState?.updateTitle(title);
+      final tab = _tabs[_postPath(dir, slug)];
+      if (tab != null) {
+        tab.doc = current;
+        tab.key.currentState?.updateTitle(title);
       }
       _refresh();
       widget.onChanged();
@@ -407,6 +553,7 @@ class PostsViewState extends State<PostsView> {
     } else {
       items.addAll([
         _menuItem('rename', '重命名'),
+        if (widget.onHistory != null) _menuItem('history', '文章历史'),
         _menuItem('move', '移动到...'),
         const PopupMenuDivider(),
         _menuItem('delete', '删除', danger: true),
@@ -432,6 +579,8 @@ class PostsViewState extends State<PostsView> {
         } else {
           await _renamePost(ctx.path, ctx.slug);
         }
+      case 'history':
+        widget.onHistory?.call(_postPath(ctx.path, ctx.slug));
       case 'move':
         await _movePost(ctx.path, ctx.slug);
       case 'delete':
@@ -459,19 +608,24 @@ class PostsViewState extends State<PostsView> {
   }
 
   Future<void> _deletePost(String dir, String slug) async {
-    final ok = await confirmDialog(context, '删除文章 "$slug.md"？');
+    final path = _postPath(dir, slug);
+    final tab = _tabs[path];
+    if (tab != null && (tab.dirty || tab.pending)) {
+      widget.onToast('请先处理草稿并保存文章');
+      return;
+    }
+    final ok = await confirmDialog(
+      context,
+      '将《${widget.repo.readPost(dir, slug).title}》移入回收站？',
+      action: '移入回收站',
+    );
     if (!mounted || !ok) return;
     try {
       widget.repo.deletePost(dir, slug);
-      if (_doc != null && _doc!.fileSlug == slug && _doc!.dir == dir) {
-        setState(() {
-          _doc = null;
-          _readme = false;
-        });
-      }
+      _removeTab(path);
       _refresh();
       widget.onChanged();
-      widget.onToast('已删除');
+      widget.onToast('已移入回收站');
     } catch (e) {
       widget.onToast('删除失败：$e');
     }
@@ -498,7 +652,7 @@ class PostsViewState extends State<PostsView> {
   }
 
   void _insertImage(String name) {
-    final editor = _editorKey.currentState;
+    final editor = _active?.key.currentState;
     if (editor == null) {
       widget.onToast('请先打开一篇文章');
       return;
@@ -679,16 +833,17 @@ class PostsViewState extends State<PostsView> {
                       style: sans(size: 13, weight: FontWeight.w600),
                     ),
                     const Spacer(),
+                    IconButton(
+                      tooltip: '回收站',
+                      onPressed: _trash,
+                      visualDensity: VisualDensity.compact,
+                      icon: const Icon(Icons.delete_outline, size: 18),
+                    ),
                     if (overlay && _doc != null)
                       IconButton(
                         tooltip: '收起目录',
                         onPressed: () => _toggle(overlay),
                         icon: const Icon(Icons.close, size: 17),
-                      )
-                    else
-                      Text(
-                        'content/posts',
-                        style: mono(size: 11, color: Tone.mutedFg),
                       ),
                   ],
                 ),
@@ -852,6 +1007,7 @@ class PostsViewState extends State<PostsView> {
               maxLines: 1,
             ),
           ),
+          _indicator(_postPath(file.dir, file.fileSlug)),
         ],
       ),
     );
@@ -998,57 +1154,172 @@ class PostsViewState extends State<PostsView> {
     );
   }
 
+  Widget _indicator(String path) {
+    final tab = _tabs[path];
+    final ws = widget.workspace;
+    final (label, color) = ws?.pendingConflict == path
+        ? ('冲突待处理', Tone.danger)
+        : tab?.dirty == true
+        ? ('未保存', Tone.accent)
+        : (tab?.pending ?? _draftPaths.contains(path))
+        ? ('有自动草稿', Tone.accent)
+        : ws?.changes.contains(path) == true
+        ? ('未发布', Tone.primary)
+        : ('', Colors.transparent);
+    if (label.isEmpty) return const SizedBox.shrink();
+    return Tooltip(
+      message: label,
+      child: Padding(
+        padding: const EdgeInsets.symmetric(horizontal: 5),
+        child: Icon(Icons.circle, color: color, size: 8),
+      ),
+    );
+  }
+
+  Widget _tabStrip() {
+    return Container(
+      height: 38,
+      color: Tone.bg,
+      child: Row(
+        children: [
+          Expanded(
+            child: SingleChildScrollView(
+              scrollDirection: Axis.horizontal,
+              child: Row(
+                children: [
+                  for (final tab in _tabs.values)
+                    Material(
+                      key: tab.anchor,
+                      color: tab == _active ? Colors.white : Tone.bg,
+                      child: InkWell(
+                        onTap: () => setState(() => _activate(tab)),
+                        child: Container(
+                          height: 38,
+                          padding: const EdgeInsets.only(left: 10),
+                          decoration: BoxDecoration(
+                            border: Border(
+                              bottom: BorderSide(
+                                color: tab == _active
+                                    ? Tone.primary
+                                    : Tone.border,
+                                width: 2,
+                              ),
+                            ),
+                          ),
+                          child: Row(
+                            children: [
+                              Tooltip(
+                                message: tab.path,
+                                child: ConstrainedBox(
+                                  constraints: const BoxConstraints(
+                                    maxWidth: 155,
+                                  ),
+                                  child: Text(
+                                    tab.readme ? 'README' : tab.doc.title,
+                                    style: sans(
+                                      size: 12,
+                                      color: tab == _active
+                                          ? Tone.primary
+                                          : Tone.fg,
+                                    ),
+                                    maxLines: 1,
+                                    overflow: TextOverflow.ellipsis,
+                                  ),
+                                ),
+                              ),
+                              _indicator(tab.path),
+                              IconButton(
+                                tooltip: '关闭标签',
+                                onPressed: () => _close(tab),
+                                visualDensity: VisualDensity.compact,
+                                icon: const Icon(Icons.close, size: 14),
+                              ),
+                            ],
+                          ),
+                        ),
+                      ),
+                    ),
+                ],
+              ),
+            ),
+          ),
+          IconButton(
+            tooltip: '文章大纲',
+            onPressed: () => _active?.key.currentState?.navigateOutline(),
+            icon: const Icon(Icons.toc, size: 20),
+          ),
+          PopupMenuButton<String>(
+            tooltip: '所有标签',
+            icon: const Icon(Icons.expand_more, size: 18),
+            onSelected: (path) => setState(() => _activate(_tabs[path]!)),
+            itemBuilder: (_) => [
+              for (final tab in _tabs.values)
+                CheckedPopupMenuItem(
+                  value: tab.path,
+                  checked: tab == _active,
+                  child: Text(
+                    tab.readme ? 'README' : tab.doc.title,
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                  ),
+                ),
+            ],
+          ),
+        ],
+      ),
+    );
+  }
+
   Widget _editorArea(bool overlay) {
-    final path = (_readme, _doc?.dir, _doc?.fileSlug);
-    if (_opened != path) {
-      _opened = path;
-      _editorKey = GlobalKey<EditorViewState>();
-    }
-    if (_readme && _doc != null) {
-      return EditorView(
-        key: _editorKey,
-        onToggle: () => _toggle(overlay),
-        repo: widget.repo,
-        doc: _doc,
-        readme: true,
-        onSaved: (_) {
-          _refresh();
-          widget.onChanged();
-        },
-        onDeleted: () {},
-        onToast: widget.onToast,
-        onImagesChanged: () {
-          _refresh();
-          widget.onChanged();
-        },
-      );
-    }
-    final doc = _doc;
-    if (doc != null) {
-      return EditorView(
-        key: _editorKey,
-        onToggle: () => _toggle(overlay),
-        repo: widget.repo,
-        doc: doc,
-        onSaved: (saved) {
-          _expandPath(saved.category);
-          setState(() => _doc = saved);
-          _refresh();
-          widget.onChanged();
-        },
-        onDeleted: () {
-          setState(() {
-            _doc = null;
-            _readme = false;
-          });
-          _refresh();
-          widget.onChanged();
-        },
-        onToast: widget.onToast,
-        onImagesChanged: () {
-          _refresh();
-          widget.onChanged();
-        },
+    if (_active != null) {
+      return Column(
+        children: [
+          _tabStrip(),
+          Expanded(
+            child: IndexedStack(
+              index: _tabs.values.toList().indexOf(_active!),
+              children: [
+                for (final tab in _tabs.values)
+                  TickerMode(
+                    key: ObjectKey(tab),
+                    enabled: tab == _active,
+                    child: ExcludeFocus(
+                      excluding: tab != _active,
+                      child: EditorView(
+                        key: tab.key,
+                        repo: widget.repo,
+                        doc: tab.doc,
+                        readme: tab.readme,
+                        onToggle: () => _toggle(overlay),
+                        onDirty: () {
+                          if (mounted) setState(() {});
+                        },
+                        onHistory: widget.onHistory == null || tab.readme
+                            ? null
+                            : () => widget.onHistory!(tab.path),
+                        onSaved: (saved) {
+                          tab.doc = saved;
+                          if (!tab.readme) _expandPath(saved.category);
+                          _refresh();
+                          widget.onChanged();
+                        },
+                        onDeleted: () {
+                          _removeTab(tab.path);
+                          _refresh();
+                          widget.onChanged();
+                        },
+                        onToast: widget.onToast,
+                        onImagesChanged: () {
+                          _refresh();
+                          widget.onChanged();
+                        },
+                      ),
+                    ),
+                  ),
+              ],
+            ),
+          ),
+        ],
       );
     }
     return Column(
