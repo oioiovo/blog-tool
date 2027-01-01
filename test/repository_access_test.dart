@@ -4,6 +4,7 @@ import 'package:blog_admin/src/github_account.dart';
 import 'package:blog_admin/src/workspace.dart';
 import 'package:flutter_secure_storage/flutter_secure_storage.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:path/path.dart' as p;
 
 void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
@@ -11,18 +12,19 @@ void main() {
   test('失败的克隆不会污染应用数据目录', () async {
     final dir = Directory.systemTemp.createTempSync('blog-admin-data-');
     addTearDown(() => dir.deleteSync(recursive: true));
-    final draft = File('${dir.path}/keep')..writeAsStringSync('draft');
+    final draft = File(p.join(dir.path, 'keep'))..writeAsStringSync('draft');
     await expectLater(
-      Workspace.open(dir, remote: '${dir.path}/missing.git'),
+      Workspace.open(dir, remote: p.join(dir.path, 'missing.git')),
       throwsA(isA<SyncProblem>()),
     );
     expect(dir.listSync().map((e) => e.path), [draft.path]);
+    expect(draft.readAsStringSync(), 'draft');
   });
   test('拒绝用其他目录覆盖损坏的本地仓库', () async {
     final dir = Directory.systemTemp.createTempSync('blog-admin-recovery-');
     addTearDown(() => dir.deleteSync(recursive: true));
-    final cached = Directory('${dir.path}/repository')..createSync();
-    final doc = File('${cached.path}/draft')..writeAsStringSync('keep');
+    final cached = Directory(p.join(dir.path, 'repository'))..createSync();
+    final doc = File(p.join(cached.path, 'draft'))..writeAsStringSync('keep');
     await expectLater(Workspace.open(dir), throwsA(isA<SyncProblem>()));
     expect(doc.readAsStringSync(), 'keep');
   });
