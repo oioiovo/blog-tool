@@ -1,0 +1,92 @@
+name: Verify Windows Release
+
+on:
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: 'Release tag (leave blank for latest)'
+        required: false
+        type: string
+  push:
+    branches: [main]
+    paths: ['.github/workflows/verify-windows.yml']
+
+permissions:
+  contents: read
+
+jobs:
+  verify:
+    runs-on: windows-2022
+    timeout-minutes: 10
+    steps:
+      - name: Download published package and verify SHA-256
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ inputs.tag }}
+        run: |
+          $argsList = @('release', 'download', '--repo', $env:GITHUB_REPOSITORY,
+            '--pattern', '*-windows-x64.zip', '--pattern', 'SHA256SUMS.txt')
+          if ($env:TAG) {
+            if ($env:TAG -notmatch '^v\d+\.\d+\.\d+$') { throw 'Invalid release tag' }
+            $argsList += $env:TAG
+          }
+          gh @argsList
+          if ($LASTEXITCODE -ne 0) { throw 'Release download failed' }
+          $zip = @(Get-ChildItem -File -Filter '*-windows-x64.zip')
+          if ($zip.Count -ne 1) { throw 'Expected exactly one Windows archive' }
+          $hash = (Get-FileHash -LiteralPath $zip[0].FullName -Algorithm SHA256).Hash
+          if ((Get-Content SHA256SUMS.txt) -notcontains "$hash  $($zip[0].Name)") {
+            throw 'Checksum mismatch'
+          }
+          Write-Host "Verified $($zip[0].Name) $hash"
+          Expand-Archive -LiteralPath $zip[0].FullName -DestinationPath '博客工具 Release'
+
+      - name: Launch, clone, reopen and preserve a local edit
+        shell: pwsh
+        run: |
+          $exe = (Resolve-Path '博客工具 Release\blog_admin.exe').Path
+          $repo = Join-Path ([Environment]::GetFolderPath('ApplicationData')) 'com.oioiovo\blog_admin\BlogAdmin\repository'
+          if (Test-Path $repo) { throw 'Expected a fresh hosted runner' }
+          git --version
+          $marker = "Release smoke test $env:GITHUB_RUN_ID"
+          $post = Join-Path $repo 'content\posts\ci-local-note.md'
+          $fetch = Join-Path $repo '.git\FETCH_HEAD'
+          $lastFetch = [datetime]::MinValue
+          foreach ($attempt in 1,2) {
+            $app = Start-Process -FilePath $exe -WorkingDirectory $env:RUNNER_TEMP -PassThru
+            try {
+              $deadline = (Get-Date).AddSeconds(190)
+              do {
+                Start-Sleep -Seconds 2
+                $app.Refresh()
+                if ($app.HasExited) { throw "Early exit $($app.ExitCode)" }
+                $window = $app.MainWindowHandle -ne 0 -and $app.Responding
+                $updated = (Test-Path $fetch) -and ((Get-Item $fetch).LastWriteTimeUtc -gt $lastFetch)
+                if ((Get-Date) -gt $deadline) {
+                  throw "Startup timed out. Window=$window, repository=$(Test-Path $repo), fetch=$updated"
+                }
+              } until ($window -and $updated)
+              Start-Sleep -Seconds 4
+              $lastFetch = (Get-Item $fetch).LastWriteTimeUtc
+              if ((git -C $repo branch --show-current) -ne 'workspace') { throw 'Wrong branch' }
+              if (!(Test-Path "$repo\config\site.json")) { throw 'Missing site configuration' }
+              $posts = @(Get-ChildItem "$repo\content\posts" -File -Recurse -Filter '*.md')
+              if (!$posts.Count) { throw 'No articles cloned' }
+              Write-Host "Launch $attempt succeeded. Window $($app.MainWindowTitle), $($posts.Count) articles, FETCH_HEAD $lastFetch"
+              if ($attempt -eq 2) {
+                if ((Get-Content $post -Raw) -notmatch $marker) { throw 'Local content lost' }
+                git -C $repo ls-files --error-unmatch content/posts/ci-local-note.md
+                if ($LASTEXITCODE -ne 0) { throw 'Local checkpoint missing' }
+              }
+            } finally {
+              if (!$app.HasExited) {
+                [void]$app.CloseMainWindow()
+                if (!$app.WaitForExit(10000)) { $app.Kill(); throw 'Window did not close' }
+              }
+            }
+            if ($attempt -eq 1) {
+              if (Test-Path $post) { throw 'Test article already exists' }
+              Set-Content -LiteralPath $post -Encoding utf8 -Value "---$([Environment]::NewLine)title: CI$([Environment]::NewLine)---$([Environment]::NewLine)$marker"
+            }
+          }
