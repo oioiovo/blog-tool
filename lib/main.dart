@@ -6,6 +6,8 @@ import 'package:path_provider/path_provider.dart';
 
 import 'src/app_shell.dart';
 import 'src/github_account.dart';
+import 'src/git_executable.dart';
+import 'package:url_launcher/url_launcher.dart';
 import 'src/ui.dart';
 import 'src/workspace.dart';
 
@@ -40,6 +42,8 @@ class _BootGateState extends State<BootGate> {
   String _status = '正在打开应用数据目录…';
 
   Future<Workspace> _open() async {
+    _status = '正在检查 Git…';
+    await detectGit();
     final support = await getApplicationSupportDirectory();
     final data = Directory(p.join(support.path, 'BlogAdmin'));
     final exists = await Directory(p.join(data.path, 'repository')).exists();
@@ -78,6 +82,36 @@ class _BootGateState extends State<BootGate> {
                     '博客初始化失败\n${snapshot.error}',
                     textAlign: TextAlign.center,
                   ),
+                  if (snapshot.error is GitSetupError) ...[
+                    const SizedBox(height: 12),
+                    Text(
+                      Platform.isWindows
+                          ? '请安装 Git for Windows，安装后点击重试。自定义安装路径需要加入 PATH 后重启应用。'
+                          : Platform.isMacOS
+                          ? '请在终端执行 xcode-select --install 或用 Homebrew 安装 Git，然后重试。'
+                          : '请安装 Git 并加入 PATH 后重试。',
+                    ),
+                    if (Platform.isWindows)
+                      TextButton.icon(
+                        onPressed: () async {
+                          final uri = Uri.https(
+                            'git-scm.com',
+                            '/downloads/win',
+                          );
+                          try {
+                            if (await launchUrl(
+                              uri,
+                              mode: LaunchMode.externalApplication,
+                            )) {
+                              return;
+                            }
+                          } catch (_) {}
+                          if (context.mounted) showToast(context, '请访问 $uri');
+                        },
+                        icon: const Icon(Icons.open_in_new),
+                        label: const Text('下载 Git for Windows'),
+                      ),
+                  ],
                   const SizedBox(height: 18),
                   FilledButton(
                     onPressed: () => setState(() => _future = _open()),

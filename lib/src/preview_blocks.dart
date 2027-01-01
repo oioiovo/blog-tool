@@ -7,7 +7,31 @@ import 'package:flutter/services.dart';
 import 'package:flutter_markdown/flutter_markdown.dart';
 import 'package:markdown/markdown.dart' as md;
 
+import 'package:path/path.dart' as p;
+
 import 'ui.dart';
+import 'windows_renderer.dart';
+
+final _windowsRenderer = WindowsRenderer(
+  p.join(p.dirname(Platform.resolvedExecutable), 'preview', 'BlogPreview.exe'),
+);
+
+@visibleForTesting
+bool usePlatformChannel = !Platform.isWindows;
+
+Future<Uint8List?> _render(
+  String source, {
+  bool svg = false,
+  bool dark = false,
+}) {
+  if (!usePlatformChannel) {
+    return _windowsRenderer.render(source, svg: svg, dark: dark);
+  }
+  return const MethodChannel('blog_admin/mermaid').invokeMethod<Uint8List>(
+    svg ? 'renderSvg' : 'render',
+    {'source': source, 'dark': dark},
+  );
+}
 
 /// Decorate parsed blocks without rewriting the editable Markdown or code.
 class ReadingSpacing extends MarkdownPaddingBuilder {
@@ -92,7 +116,6 @@ class MermaidChart extends StatefulWidget {
 }
 
 class _MermaidChartState extends State<MermaidChart> {
-  static const _channel = MethodChannel('blog_admin/mermaid');
   static final _cache = <(String, bool), Uint8List>{};
   Timer? _debounce;
   (String, bool)? _key;
@@ -124,10 +147,7 @@ class _MermaidChartState extends State<MermaidChart> {
     }
     _debounce = Timer(const Duration(milliseconds: 280), () async {
       try {
-        final bytes = await _channel.invokeMethod<Uint8List>('render', {
-          'source': key.$1,
-          'dark': key.$2,
-        });
+        final bytes = await _render(key.$1, dark: key.$2);
         if (bytes == null) throw const FormatException('图表为空');
         if (!mounted || key != _key) return;
         _cache[key] = bytes;
@@ -137,7 +157,7 @@ class _MermaidChartState extends State<MermaidChart> {
         if (!mounted || key != _key) return;
         setState(
           () => _error = e is MissingPluginException
-              ? '图表渲染器不可用，请使用新版 macOS 应用'
+              ? '当前平台缺少图表渲染器'
               : e is PlatformException
               ? e.message ?? e.code
               : e.toString(),
@@ -240,15 +260,11 @@ class SvgPreview extends StatefulWidget {
 }
 
 class _SvgPreviewState extends State<SvgPreview> {
-  static const _channel = MethodChannel('blog_admin/mermaid');
   late Future<Uint8List?> _bytes;
 
   Future<Uint8List?> _load() async {
     final source = await File(widget.path).readAsBytes();
-    return _channel.invokeMethod<Uint8List>('renderSvg', {
-      'source': base64Encode(source),
-      'dark': false,
-    });
+    return _render(base64Encode(source), svg: true);
   }
 
   @override
@@ -279,7 +295,7 @@ class _SvgPreviewState extends State<SvgPreview> {
           return const Icon(Icons.broken_image_outlined, size: 18);
         }
         return Text(
-          '无法渲染 SVG：${widget.path.split('/').last}',
+          '无法渲染 SVG：${p.basename(widget.path)}\n${snapshot.error ?? ''}',
           style: mono(color: context.tone.danger),
         );
       }

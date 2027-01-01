@@ -6,6 +6,7 @@ import 'package:flutter_markdown/flutter_markdown.dart';
 import 'package:flutter_test/flutter_test.dart';
 
 void main() {
+  usePlatformChannel = true;
   testWidgets('仅 Mermaid 代码块触发图表渲染，保留箭头、语法提示和源代码', (t) async {
     const channel = MethodChannel('blog_admin/mermaid');
     final messenger = t.binding.defaultBinaryMessenger;

@@ -39,6 +39,7 @@ jobs:
             echo "::error::Tag must match pubspec.yaml (v$version)"
             exit 1
           fi
+          echo "BLOG_VERSION=$version" >> "$GITHUB_ENV"
           echo "ARCHIVE=blog-tool-v$version-${{ matrix.platform }}.zip" >> "$GITHUB_ENV"
 
       - uses: subosito/flutter-action@v2
@@ -66,11 +67,12 @@ jobs:
         run: |
           flutter build windows --release --no-pub
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-          $dir = 'build/windows/x64/runner/Release'
-          foreach ($file in 'blog_admin.exe','flutter_windows.dll','data/app.so','data/flutter_assets/assets/mermaid/mermaid.min.js') {
-            if (!(Test-Path "$dir/$file")) { throw "Missing $file" }
-          }
-          Compress-Archive -Path "$dir/*" -DestinationPath $env:ARCHIVE
+          ./windows/package.ps1
+
+      - name: Test installed Windows app and native rendering
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: ./windows/verify-install.ps1
 
       - name: Build and package macOS
         if: runner.os == 'macOS'
@@ -84,7 +86,9 @@ jobs:
       - uses: actions/upload-artifact@v7
         with:
           name: blog-tool-${{ matrix.platform }}
-          path: ${{ env.ARCHIVE }}
+          path: |
+            ${{ env.ARCHIVE }}
+            blog-tool-v*-windows-x64-setup.exe
           compression-level: 0
           if-no-files-found: error
           retention-days: 14
@@ -112,16 +116,17 @@ jobs:
           for platform in windows-x64 macos-universal; do
             unzip -tq "blog-tool-$GITHUB_REF_NAME-$platform.zip"
           done
-          sha256sum *.zip > SHA256SUMS.txt
+          test -s "blog-tool-$GITHUB_REF_NAME-windows-x64-setup.exe"
+          sha256sum *.zip *.exe > SHA256SUMS.txt
           cat > notes.md <<'NOTES'
           ## 博客管理工具
 
-          - Windows x64 请完整解压 ZIP，运行 blog_admin.exe，保留同目录下的 DLL 和 data 文件夹。
+          - Windows x64 推荐使用 setup.exe，或完整解压 ZIP，运行 blog_admin.exe，保留同目录下的 DLL 和 data 文件夹。
           - macOS 通用版支持 Apple 芯片和 Intel。解压后将 Blog Admin.app 拖入「应用程序」。当前版本未使用 Developer ID 签名或公证。
           - 首次启动需要联网，并安装支持 git merge-tree --write-tree 的 Git。macOS 可使用 Xcode Command Line Tools。
-          - Mermaid 和 SVG 预览目前仅支持 macOS。Windows 版本未做发行商签名。
+          - Windows 已包含 VC++ 运行库，图表预览需要 WebView2，安装版会按需联网安装。Windows 版本未做发行商签名。
           - SHA256SUMS.txt 可用于核对下载文件。
           NOTES
-          gh release create "$GITHUB_REF_NAME" *.zip SHA256SUMS.txt \
+          gh release create "$GITHUB_REF_NAME" *.zip *.exe SHA256SUMS.txt \
             --repo "$GITHUB_REPOSITORY" --verify-tag \
             --title "Blog Tool $GITHUB_REF_NAME" --notes-file notes.md --generate-notes
