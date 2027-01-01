@@ -64,7 +64,14 @@ class BlogRepo {
     File('${file.path}.tmp').renameSync(file.path);
   }
 
+  List<String>? _tagSuggestions;
+  List<String> tagSuggestions() {
+    if (_tagSuggestions == null) readTree();
+    return _tagSuggestions!;
+  }
+
   DirNode readTree() {
+    final frequency = <String, int>{};
     final root = DirNode('', '');
     final nodes = {'': root};
     DirNode ensure(String path) {
@@ -92,6 +99,9 @@ class BlogRepo {
           scan(entry, physical.isEmpty ? name : '$physical/$name');
         } else if (entry is File && name.endsWith('.md')) {
           final doc = readPost(physical, name.substring(0, name.length - 3));
+          for (final tag in doc.tags) {
+            frequency[tag] = (frequency[tag] ?? 0) + 1;
+          }
           ensure(doc.category).files.add(
             PostBrief(
               dir: physical,
@@ -112,6 +122,11 @@ class BlogRepo {
       );
       node.files.sort((a, b) => b.date.compareTo(a.date));
     }
+    _tagSuggestions = frequency.keys.toList()
+      ..sort((a, b) {
+        final byCount = frequency[b]!.compareTo(frequency[a]!);
+        return byCount != 0 ? byCount : a.compareTo(b);
+      });
     return root;
   }
 
@@ -146,7 +161,6 @@ class BlogRepo {
     final title = parsed.meta['title']?.trim() ?? '';
     doc.applyMeta(
       title: title.isEmpty ? p.basenameWithoutExtension(filename) : title,
-      summary: doc.summary,
       date: doc.date.isEmpty ? todayIso() : doc.date,
       tags: doc.tags,
       dir: parsed.meta['dir'] ?? category,
@@ -342,12 +356,14 @@ class BlogRepo {
 
   List<String> listImages() {
     final dir = Directory(imagesPath);
-    if (!dir.existsSync()) return const [];
+    if (!dir.existsSync() || FileSystemEntity.isLinkSync(dir.path)) {
+      return const [];
+    }
     final names =
         dir
-            .listSync()
+            .listSync(recursive: true, followLinks: false)
             .whereType<File>()
-            .map((f) => p.basename(f.path))
+            .map((f) => p.split(p.relative(f.path, from: dir.path)).join('/'))
             .where(
               (n) => RegExp(
                 r'\.(png|jpe?g|gif|webp|svg)$',
@@ -376,37 +392,56 @@ class BlogRepo {
   }
 
   void deleteImage(String name) {
-    final file = File(p.join(imagesPath, p.basename(name)));
-    if (file.existsSync()) file.deleteSync();
+    final path = _imageFile(name);
+    if (path != null) File(path).deleteSync();
   }
 
-  /// 把 Markdown 里的图片引用解析成本地绝对路径，网络图片返回 null。
-  String? localImagePath(String ref) {
-    if (ref.startsWith('http://') ||
-        ref.startsWith('https://') ||
-        ref.startsWith('data:')) {
+  // Names in the library are unescaped paths relative to public/images.
+  String? _imageFile(String name) {
+    final parts = name.split('/');
+    if (parts.any(
+      (part) =>
+          part.isEmpty ||
+          part == '.' ||
+          part == '..' ||
+          part.contains('\\') ||
+          part.contains('\u0000') ||
+          p.isAbsolute(part),
+    )) {
       return null;
     }
-    var path = ref;
-    if (path.startsWith('file://')) {
-      try {
-        path = Uri.parse(path).toFilePath();
-      } catch (_) {
-        return null;
-      }
+    var current = imagesPath;
+    if (FileSystemEntity.isLinkSync(current)) return null;
+    for (final part in parts) {
+      current = p.join(current, part);
+      if (FileSystemEntity.isLinkSync(current)) return null;
     }
-    path = path.split('#').first.split('?').first;
-    const marker = 'images/';
-    final idx = path.indexOf(marker);
-    final name = p.basename(
-      idx >= 0 ? path.substring(idx + marker.length) : path,
-    );
-    if (name.isEmpty) return null;
-    final candidate = p.join(imagesPath, name);
-    return File(candidate).existsSync() ? candidate : null;
+    return File(current).existsSync() ? current : null;
   }
 
-  String imageUrl(String name) => '/blog/images/$name';
+  String? localImagePath(String ref) {
+    try {
+      final uri = Uri.tryParse(ref);
+      if (uri == null ||
+          uri.hasAuthority && uri.host.isNotEmpty ||
+          uri.hasScheme && uri.scheme != 'file') {
+        return null;
+      }
+      final parts = uri.pathSegments;
+      if (parts.any((part) => part.contains('/'))) return null;
+      final marker = parts.indexOf('images');
+      if (marker < 0 && (uri.hasScheme || uri.hasAbsolutePath)) return null;
+      return _imageFile(parts.skip(marker + 1).join('/'));
+    } on FormatException {
+      return null;
+    } on FileSystemException {
+      return null;
+    }
+  }
+
+  // The blog adds its own deployment base path when rendering Markdown.
+  String imageUrl(String name) =>
+      '/images/${name.split('/').map((part) => Uri.encodeComponent(part).replaceAll('(', '%28').replaceAll(')', '%29')).join('/')}';
 
   // ---------- README ----------
 

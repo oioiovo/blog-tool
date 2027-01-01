@@ -49,7 +49,7 @@ class _NewPostDialogState extends State<NewPostDialog> {
       borderRadius: BorderRadius.circular(7),
     );
     return AlertDialog(
-      backgroundColor: Colors.white,
+      backgroundColor: context.tone.panel,
       surfaceTintColor: Colors.transparent,
       shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(16)),
       insetPadding: const EdgeInsets.all(12),
@@ -60,12 +60,12 @@ class _NewPostDialogState extends State<NewPostDialog> {
             width: 36,
             height: 36,
             decoration: BoxDecoration(
-              color: Tone.selected,
+              color: context.tone.selected,
               borderRadius: BorderRadius.circular(10),
             ),
-            child: const Icon(
+            child: Icon(
               Icons.note_add_outlined,
-              color: Tone.primary,
+              color: context.tone.primary,
               size: 21,
             ),
           ),
@@ -76,7 +76,7 @@ class _NewPostDialogState extends State<NewPostDialog> {
           IconButton(
             tooltip: '关闭',
             onPressed: () => Navigator.pop(context),
-            icon: const Icon(Icons.close, size: 19, color: Tone.mutedFg),
+            icon: Icon(Icons.close, size: 19, color: context.tone.mutedFg),
           ),
         ],
       ),
@@ -101,14 +101,17 @@ class _NewPostDialogState extends State<NewPostDialog> {
               style: sans(size: 15),
               decoration: InputDecoration(
                 hintText: '输入文章标题',
-                hintStyle: sans(size: 14, color: Tone.mutedFg),
+                hintStyle: sans(size: 14, color: context.tone.mutedFg),
                 contentPadding: const EdgeInsets.symmetric(
                   horizontal: 12,
                   vertical: 13,
                 ),
                 focusedBorder: OutlineInputBorder(
                   borderRadius: BorderRadius.circular(7),
-                  borderSide: const BorderSide(color: Tone.primary, width: 1.5),
+                  borderSide: BorderSide(
+                    color: context.tone.primary,
+                    width: 1.5,
+                  ),
                 ),
               ),
               onChanged: (value) => setState(() => title = value.trim()),
@@ -131,7 +134,7 @@ class _NewPostDialogState extends State<NewPostDialog> {
                 }
               },
               child: InputDecorator(
-                decoration: const InputDecoration(
+                decoration: InputDecoration(
                   contentPadding: EdgeInsets.symmetric(
                     horizontal: 12,
                     vertical: 12,
@@ -139,13 +142,13 @@ class _NewPostDialogState extends State<NewPostDialog> {
                   prefixIcon: Icon(
                     Icons.folder_open_outlined,
                     size: 19,
-                    color: Tone.mutedFg,
+                    color: context.tone.mutedFg,
                   ),
                   prefixIconConstraints: BoxConstraints(minWidth: 40),
                   suffixIcon: Icon(
                     Icons.chevron_right,
                     size: 20,
-                    color: Tone.mutedFg,
+                    color: context.tone.mutedFg,
                   ),
                 ),
                 child: _folderName(category),
@@ -161,9 +164,9 @@ class _NewPostDialogState extends State<NewPostDialog> {
             horizontal: pad,
             vertical: compact ? 10 : 15,
           ),
-          decoration: const BoxDecoration(
-            color: Tone.bg,
-            border: Border(top: BorderSide(color: Tone.border)),
+          decoration: BoxDecoration(
+            color: context.tone.bg,
+            border: Border(top: BorderSide(color: context.tone.border)),
             borderRadius: BorderRadius.vertical(bottom: Radius.circular(16)),
           ),
           child: Row(
@@ -172,9 +175,9 @@ class _NewPostDialogState extends State<NewPostDialog> {
               OutlinedButton(
                 style: OutlinedButton.styleFrom(
                   shape: buttonShape,
-                  side: const BorderSide(color: Tone.border),
-                  backgroundColor: Colors.white,
-                  foregroundColor: Tone.fg,
+                  side: BorderSide(color: context.tone.border),
+                  backgroundColor: context.tone.panel,
+                  foregroundColor: context.tone.fg,
                   minimumSize: const Size(76, 38),
                 ),
                 onPressed: () => Navigator.pop(context),

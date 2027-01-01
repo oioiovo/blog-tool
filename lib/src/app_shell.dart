@@ -284,7 +284,7 @@ class _AppShellState extends State<AppShell> {
             ),
           if (_error != null && _ws != null)
             Container(
-              color: Tone.accent.withValues(alpha: 0.2),
+              color: context.tone.accent.withValues(alpha: 0.2),
               padding: const EdgeInsets.symmetric(horizontal: 16),
               child: Row(
                 children: [

@@ -50,7 +50,6 @@ void main() {
     );
     doc.applyMeta(
       title: 'T',
-      summary: 'S',
       date: '2026-01-01',
       tags: const ['k'],
       dir: 'notes',

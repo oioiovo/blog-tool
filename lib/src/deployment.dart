@@ -161,7 +161,7 @@ class _DeploymentBarState extends State<DeploymentBar> {
     final label = error ?? result?.label ?? '查询部署中';
     return Container(
       height: 36,
-      color: Tone.bg,
+      color: context.tone.bg,
       padding: const EdgeInsets.only(left: 12),
       child: Row(
         children: [
@@ -172,7 +172,9 @@ class _DeploymentBarState extends State<DeploymentBar> {
                       : Icons.error_outline)
                 : Icons.cloud_outlined,
             size: 16,
-            color: done && !result!.success ? Tone.danger : Tone.primary,
+            color: done && !result!.success
+                ? context.tone.danger
+                : context.tone.primary,
           ),
           const SizedBox(width: 6),
           Expanded(

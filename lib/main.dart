@@ -22,6 +22,8 @@ class BlogAdminApp extends StatelessWidget {
     title: '博客管理后台',
     debugShowCheckedModeBanner: false,
     theme: buildTheme(),
+    darkTheme: buildTheme(brightness: Brightness.dark),
+    themeMode: ThemeMode.system,
     home: const BootGate(),
   );
 }
@@ -82,7 +84,7 @@ class _BootGateState extends State<BootGate> {
                     child: const Text('重试'),
                   ),
                 ] else ...[
-                  Text(_status, style: sans(color: Tone.mutedFg)),
+                  Text(_status, style: sans(color: context.tone.mutedFg)),
                   const SizedBox(height: 18),
                   const SizedBox(width: 240, child: LinearProgressIndicator()),
                 ],

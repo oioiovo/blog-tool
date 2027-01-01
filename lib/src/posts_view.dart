@@ -1,4 +1,5 @@
 import 'dart:convert';
+import 'dart:io' show FileSystemException;
 
 import 'package:file_picker/file_picker.dart';
 import 'package:flutter/material.dart';
@@ -9,6 +10,8 @@ import 'directory_picker.dart';
 import 'new_post_dialog.dart';
 import 'editor_view.dart';
 import 'repo.dart';
+import 'image_library.dart';
+import 'layout_preferences.dart';
 import 'workspace.dart';
 import 'recovery.dart';
 import 'ui.dart';
@@ -175,7 +178,78 @@ class PostsViewState extends State<PostsView> {
     }
   }
 
+  late final _layout = LayoutPreferences(widget.repo.drafts);
   bool _collapsed = false;
+  bool _resizing = false;
+  double _startWidth = 0, _startX = 0;
+
+  void _rememberLayout() {
+    _layout.collapsed = _collapsed;
+    _layout.imagesOpen = _imagesOpen;
+    for (final dir in _tree.allDirs) {
+      if (dir.path.isEmpty) continue;
+      if (_expanded.contains(dir.path)) {
+        _layout.closedFolders.remove(dir.path);
+      } else {
+        _layout.closedFolders.add(dir.path);
+      }
+    }
+    try {
+      _layout.save();
+    } on FileSystemException {
+      widget.onToast('无法保存窗口布局，当前设置仍然有效');
+    }
+  }
+
+  Widget _resizeHandle(double windowWidth) {
+    void finish() {
+      setState(() => _resizing = false);
+      _rememberLayout();
+    }
+
+    return MouseRegion(
+      cursor: SystemMouseCursors.resizeColumn,
+      child: Tooltip(
+        message: '拖动调整侧栏宽度，双击恢复默认',
+        child: GestureDetector(
+          key: const ValueKey('resize-sidebar'),
+          behavior: HitTestBehavior.opaque,
+          onDoubleTap: () {
+            setState(() => _layout.preferredWidth = null);
+            _rememberLayout();
+          },
+          onHorizontalDragStart: (details) {
+            _startWidth = _layout.widthFor(windowWidth);
+            _startX = details.globalPosition.dx;
+            setState(() => _resizing = true);
+          },
+          onHorizontalDragUpdate: (details) => setState(() {
+            _layout.resize(
+              windowWidth,
+              _startWidth + details.globalPosition.dx - _startX,
+            );
+          }),
+          onHorizontalDragCancel: finish,
+          onHorizontalDragEnd: (_) => finish(),
+          child: SizedBox.expand(
+            child: Center(
+              child: Container(
+                width: _resizing ? 3 : 2,
+                height: 34,
+                decoration: BoxDecoration(
+                  color: _resizing
+                      ? context.tone.primary
+                      : context.tone.mutedFg.withValues(alpha: 0.48),
+                  borderRadius: BorderRadius.circular(3),
+                ),
+              ),
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+
   bool _drawerOpen = false;
 
   bool _imagesOpen = false;
@@ -195,6 +269,7 @@ class PostsViewState extends State<PostsView> {
       _drawerOpen = !_drawerOpen;
     } else {
       _collapsed = !_collapsed;
+      _rememberLayout();
     }
   });
 
@@ -206,6 +281,8 @@ class PostsViewState extends State<PostsView> {
   @override
   void initState() {
     super.initState();
+    _collapsed = _layout.collapsed;
+    _imagesOpen = _layout.imagesOpen;
     _load();
   }
 
@@ -225,14 +302,19 @@ class PostsViewState extends State<PostsView> {
     }
     if (!_didInitialExpand) {
       for (final dir in tree.allDirs) {
-        if (dir.path.isNotEmpty) _expanded.add(dir.path);
+        if (dir.path.isNotEmpty && !_layout.closedFolders.contains(dir.path)) {
+          _expanded.add(dir.path);
+        }
       }
       _didInitialExpand = true;
     }
     _images = widget.repo.listImages();
   }
 
-  void _refresh() => setState(_load);
+  void _refresh() {
+    setState(_load);
+    _rememberLayout();
+  }
 
   // ---------- 打开 ----------
 
@@ -284,7 +366,6 @@ class PostsViewState extends State<PostsView> {
       );
       doc.applyMeta(
         title: result.title,
-        summary: '',
         date: todayIso(),
         tags: const [],
         dir: result.category,
@@ -355,6 +436,7 @@ class PostsViewState extends State<PostsView> {
 
   void _relocateDirectory(String from, String to) {
     widget.repo.renameDir(from, to);
+    _layout.closedFolders.removeWhere((s) => _inside(s, from));
     for (final tab in _tabs.values) {
       final old = tab.doc.category;
       if (!tab.readme && _inside(old, from)) {
@@ -365,7 +447,8 @@ class PostsViewState extends State<PostsView> {
       _expanded.remove(path);
       _expanded.add(to + path.substring(from.length));
     }
-    _expandPath(to);
+    final parent = to.lastIndexOf('/');
+    if (parent > 0) _expandPath(to.substring(0, parent));
   }
 
   Future<void> _renameDir(String oldPath) async {
@@ -402,6 +485,7 @@ class PostsViewState extends State<PostsView> {
     if (!mounted || !ok) return;
     try {
       widget.repo.deleteDir(path);
+      _layout.closedFolders.removeWhere((s) => _inside(s, path));
       for (final tab in affected) {
         _removeTab(tab.path);
       }
@@ -602,7 +686,10 @@ class PostsViewState extends State<PostsView> {
       height: 34,
       child: Text(
         label,
-        style: mono(size: 13, color: danger ? Tone.danger : Tone.fg),
+        style: mono(
+          size: 13,
+          color: danger ? context.tone.danger : context.tone.fg,
+        ),
       ),
     );
   }
@@ -693,6 +780,7 @@ class PostsViewState extends State<PostsView> {
                     _drawerOpen = true;
                   } else {
                     _collapsed = false;
+                    _rememberLayout();
                   }
                 });
                 _focus.requestFocus();
@@ -707,7 +795,8 @@ class PostsViewState extends State<PostsView> {
                   children: [
                     if (!overlay && !_collapsed)
                       SizedBox(
-                        width: area.maxWidth < 1000 ? 250 : 272,
+                        key: const ValueKey("article-sidebar"),
+                        width: _layout.widthFor(area.maxWidth),
                         child: _sidebar(false),
                       ),
                     Expanded(
@@ -716,6 +805,14 @@ class PostsViewState extends State<PostsView> {
                     ),
                   ],
                 ),
+                if (!overlay && !_collapsed)
+                  Positioned(
+                    left: _layout.widthFor(area.maxWidth) - 5,
+                    top: 0,
+                    bottom: 0,
+                    width: 10,
+                    child: _resizeHandle(area.maxWidth),
+                  ),
                 if (overlay && (_drawerOpen || _doc == null)) ...[
                   if (_doc != null)
                     ModalBarrier(
@@ -726,7 +823,7 @@ class PostsViewState extends State<PostsView> {
                     alignment: Alignment.centerLeft,
                     child: Material(
                       elevation: _doc == null ? 0 : 6,
-                      color: Tone.bg,
+                      color: context.tone.bg,
                       child: SizedBox(
                         width: _doc == null
                             ? double.infinity
@@ -751,9 +848,9 @@ class PostsViewState extends State<PostsView> {
         final minHeight = _imagesOpen ? 530.0 : 380.0;
         final panel = Ink(
           width: box.maxWidth,
-          decoration: const BoxDecoration(
-            color: Tone.bg,
-            border: Border(right: BorderSide(color: Tone.border)),
+          decoration: BoxDecoration(
+            color: context.tone.bg,
+            border: Border(right: BorderSide(color: context.tone.border)),
           ),
           child: Column(
             children: [
@@ -804,7 +901,7 @@ class PostsViewState extends State<PostsView> {
                       setState(() => _query = v.trim().toLowerCase()),
                   decoration: InputDecoration(
                     filled: true,
-                    fillColor: Colors.white,
+                    fillColor: context.tone.panel,
                     hintText: '搜索标题或文件名',
                     prefixIcon: const Icon(Icons.search, size: 18),
                     suffixIcon: _query.isEmpty
@@ -864,9 +961,13 @@ class PostsViewState extends State<PostsView> {
                 trailing: Icon(
                   _imagesOpen ? Icons.expand_less : Icons.expand_more,
                 ),
-                onTap: () => setState(() => _imagesOpen = !_imagesOpen),
+                onTap: () {
+                  setState(() => _imagesOpen = !_imagesOpen);
+                  _rememberLayout();
+                },
               ),
-              if (_imagesOpen) _imageSection(),
+              if (_imagesOpen)
+                _imageSection((box.maxHeight * .37).clamp(168.0, 400.0)),
             ],
           ),
         );
@@ -890,7 +991,7 @@ class PostsViewState extends State<PostsView> {
           child: Container(
             color: candidate.isEmpty
                 ? Colors.transparent
-                : Tone.accent.withValues(alpha: 0.25),
+                : context.tone.accent.withValues(alpha: 0.25),
             child: ListView(
               padding: const EdgeInsets.all(4),
               children: _rows(_tree, 0),
@@ -932,6 +1033,7 @@ class PostsViewState extends State<PostsView> {
         } else {
           _expanded.add(dir.path);
         }
+        _rememberLayout();
       }),
       onSecondaryTapUp: (details) =>
           _showMenu(details.globalPosition, _Ctx(_CtxKind.dir, dir.path, '')),
@@ -940,10 +1042,10 @@ class PostsViewState extends State<PostsView> {
           Icon(
             expanded ? Icons.keyboard_arrow_down : Icons.keyboard_arrow_right,
             size: 14,
-            color: Tone.mutedFg,
+            color: context.tone.mutedFg,
           ),
           const SizedBox(width: 2),
-          const Icon(Icons.folder_outlined, size: 14, color: Tone.mutedFg),
+          Icon(Icons.folder_outlined, size: 14, color: context.tone.mutedFg),
           const SizedBox(width: 5),
           Expanded(
             child: Text(
@@ -953,7 +1055,10 @@ class PostsViewState extends State<PostsView> {
               maxLines: 1,
             ),
           ),
-          Text('${dir.count}', style: mono(size: 11, color: Tone.mutedFg)),
+          Text(
+            '${dir.count}',
+            style: mono(size: 11, color: context.tone.mutedFg),
+          ),
         ],
       ),
     );
@@ -965,7 +1070,7 @@ class PostsViewState extends State<PostsView> {
         return Container(
           color: candidate.isEmpty
               ? Colors.transparent
-              : Tone.accent.withValues(alpha: 0.3),
+              : context.tone.accent.withValues(alpha: 0.3),
           child: Draggable<_DragData>(
             data: _DragData.dir(dir.path),
             feedback: _dragFeedback(dir.name),
@@ -996,13 +1101,16 @@ class PostsViewState extends State<PostsView> {
           Icon(
             Icons.description_outlined,
             size: 16,
-            color: active ? Tone.primary : Tone.mutedFg,
+            color: active ? context.tone.primary : context.tone.mutedFg,
           ),
           const SizedBox(width: 5),
           Expanded(
             child: Text(
               file.title,
-              style: sans(size: 13, color: active ? Tone.primary : Tone.fg),
+              style: sans(
+                size: 13,
+                color: active ? context.tone.primary : context.tone.fg,
+              ),
               overflow: TextOverflow.ellipsis,
               maxLines: 1,
             ),
@@ -1035,34 +1143,37 @@ class PostsViewState extends State<PostsView> {
       child: Container(
         padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
         decoration: BoxDecoration(
-          color: Tone.primary,
+          color: context.tone.primary,
           borderRadius: BorderRadius.circular(6),
         ),
-        child: Text(label, style: mono(size: 12, color: Colors.white)),
+        child: Text(
+          label,
+          style: mono(size: 12, color: context.tone.onPrimary),
+        ),
       ),
     );
   }
 
-  Widget _imageSection() {
+  Widget _imageSection(double height) {
     return Container(
-      height: 168,
-      decoration: const BoxDecoration(
-        color: Tone.card,
-        border: Border(top: BorderSide(color: Tone.border)),
+      height: height,
+      decoration: BoxDecoration(
+        color: context.tone.card,
+        border: Border(top: BorderSide(color: context.tone.border)),
       ),
       child: Column(
         children: [
           Container(
             padding: const EdgeInsets.fromLTRB(14, 6, 8, 6),
-            decoration: const BoxDecoration(
-              border: Border(bottom: BorderSide(color: Tone.border)),
+            decoration: BoxDecoration(
+              border: Border(bottom: BorderSide(color: context.tone.border)),
             ),
             child: Row(
               children: [
                 Expanded(
                   child: Text(
                     '~/images',
-                    style: mono(size: 11, color: Tone.mutedFg),
+                    style: mono(size: 11, color: context.tone.mutedFg),
                   ),
                 ),
                 InkWell(
@@ -1074,7 +1185,7 @@ class PostsViewState extends State<PostsView> {
                     ),
                     child: Text(
                       '+ 上传',
-                      style: mono(size: 11, color: Tone.primary),
+                      style: mono(size: 11, color: context.tone.primary),
                     ),
                   ),
                 ),
@@ -1082,72 +1193,20 @@ class PostsViewState extends State<PostsView> {
             ),
           ),
           Expanded(
-            child: _images.isEmpty
-                ? Align(
-                    alignment: Alignment.topLeft,
-                    child: Padding(
-                      padding: const EdgeInsets.all(12),
-                      child: Text(
-                        '无图片',
-                        style: mono(size: 11, color: Tone.mutedFg),
-                      ),
-                    ),
-                  )
-                : ListView.builder(
-                    padding: const EdgeInsets.symmetric(
-                      vertical: 4,
-                      horizontal: 4,
-                    ),
-                    itemCount: _images.length,
-                    itemBuilder: (context, index) {
-                      final name = _images[index];
-                      return MouseRegion(
-                        cursor: SystemMouseCursors.click,
-                        child: InkWell(
-                          onTap: () => _insertImage(name),
-                          child: Padding(
-                            padding: const EdgeInsets.symmetric(
-                              horizontal: 6,
-                              vertical: 4,
-                            ),
-                            child: Row(
-                              children: [
-                                const Icon(
-                                  Icons.image_outlined,
-                                  size: 13,
-                                  color: Tone.mutedFg,
-                                ),
-                                const SizedBox(width: 6),
-                                Expanded(
-                                  child: Text(
-                                    name,
-                                    style: mono(size: 11.5),
-                                    overflow: TextOverflow.ellipsis,
-                                    maxLines: 1,
-                                  ),
-                                ),
-                                InkWell(
-                                  onTap: () => _deleteImage(name),
-                                  child: Padding(
-                                    padding: const EdgeInsets.symmetric(
-                                      horizontal: 4,
-                                    ),
-                                    child: Text(
-                                      '×',
-                                      style: mono(
-                                        size: 13,
-                                        color: Tone.mutedFg,
-                                      ),
-                                    ),
-                                  ),
-                                ),
-                              ],
-                            ),
-                          ),
-                        ),
-                      );
-                    },
-                  ),
+            child: ImageLibrary(
+              repo: widget.repo,
+              images: _images,
+              expanded: _layout.openImageFolders,
+              onToggle: (path) {
+                setState(() {
+                  final open = _layout.openImageFolders;
+                  if (!open.remove(path)) open.add(path);
+                });
+                _rememberLayout();
+              },
+              onInsert: _insertImage,
+              onDelete: _deleteImage,
+            ),
           ),
         ],
       ),
@@ -1158,13 +1217,13 @@ class PostsViewState extends State<PostsView> {
     final tab = _tabs[path];
     final ws = widget.workspace;
     final (label, color) = ws?.pendingConflict == path
-        ? ('冲突待处理', Tone.danger)
+        ? ('冲突待处理', context.tone.danger)
         : tab?.dirty == true
-        ? ('未保存', Tone.accent)
+        ? ('未保存', context.tone.accent)
         : (tab?.pending ?? _draftPaths.contains(path))
-        ? ('有自动草稿', Tone.accent)
+        ? ('有自动草稿', context.tone.accent)
         : ws?.changes.contains(path) == true
-        ? ('未发布', Tone.primary)
+        ? ('未发布', context.tone.primary)
         : ('', Colors.transparent);
     if (label.isEmpty) return const SizedBox.shrink();
     return Tooltip(
@@ -1179,7 +1238,7 @@ class PostsViewState extends State<PostsView> {
   Widget _tabStrip() {
     return Container(
       height: 38,
-      color: Tone.bg,
+      color: context.tone.bg,
       child: Row(
         children: [
           Expanded(
@@ -1190,7 +1249,9 @@ class PostsViewState extends State<PostsView> {
                   for (final tab in _tabs.values)
                     Material(
                       key: tab.anchor,
-                      color: tab == _active ? Colors.white : Tone.bg,
+                      color: tab == _active
+                          ? context.tone.panel
+                          : context.tone.bg,
                       child: InkWell(
                         onTap: () => setState(() => _activate(tab)),
                         child: Container(
@@ -1200,8 +1261,8 @@ class PostsViewState extends State<PostsView> {
                             border: Border(
                               bottom: BorderSide(
                                 color: tab == _active
-                                    ? Tone.primary
-                                    : Tone.border,
+                                    ? context.tone.primary
+                                    : context.tone.border,
                                 width: 2,
                               ),
                             ),
@@ -1219,8 +1280,8 @@ class PostsViewState extends State<PostsView> {
                                     style: sans(
                                       size: 12,
                                       color: tab == _active
-                                          ? Tone.primary
-                                          : Tone.fg,
+                                          ? context.tone.primary
+                                          : context.tone.fg,
                                     ),
                                     maxLines: 1,
                                     overflow: TextOverflow.ellipsis,
@@ -1298,8 +1359,11 @@ class PostsViewState extends State<PostsView> {
                             ? null
                             : () => widget.onHistory!(tab.path),
                         onSaved: (saved) {
+                          if (!tab.readme &&
+                              tab.doc.category != saved.category) {
+                            _expandPath(saved.category);
+                          }
                           tab.doc = saved;
-                          if (!tab.readme) _expandPath(saved.category);
                           _refresh();
                           widget.onChanged();
                         },
@@ -1347,7 +1411,7 @@ class PostsViewState extends State<PostsView> {
                   const SizedBox(height: 12),
                   Text(
                     '从左侧打开文章，或导入 Markdown 文件',
-                    style: sans(color: Tone.mutedFg),
+                    style: sans(color: context.tone.mutedFg),
                   ),
                   const SizedBox(height: 20),
                   OutlinedButton.icon(

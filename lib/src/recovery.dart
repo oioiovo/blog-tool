@@ -73,10 +73,10 @@ Future<bool> openBin(BuildContext context, BlogRepo repo) async {
                               ),
                               IconButton(
                                 tooltip: '永久删除',
-                                icon: const Icon(
+                                icon: Icon(
                                   Icons.delete_forever_outlined,
                                   size: 19,
-                                  color: Tone.danger,
+                                  color: context.tone.danger,
                                 ),
                                 onPressed: () async {
                                   if (await confirmDialog(

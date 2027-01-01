@@ -648,7 +648,7 @@ class Workspace {
       if (!file.existsSync()) continue;
       final text = file.readAsStringSync();
       for (final match in _imageRefs.allMatches(text)) {
-        final image = 'public${Uri.decodeFull(match[1]!)}';
+        final image = 'public${Uri.decodeComponent(match[1]!)}';
         if (changes.contains(image)) paths.add(image);
       }
     }

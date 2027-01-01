@@ -55,10 +55,8 @@ class PublishCheck {
           (tags is! List || tags.any((tag) => tag is! String))) {
         throw const FormatException('标签应为字符串列表');
       }
-      for (final key in ['dir', 'summary']) {
-        if (meta[key] != null && meta[key] is! String) {
-          throw FormatException('$key 应为字符串');
-        }
+      if (meta['dir'] != null && meta['dir'] is! String) {
+        throw const FormatException('dir 应为字符串');
       }
       categoryValue(meta['dir'] ?? '');
     }

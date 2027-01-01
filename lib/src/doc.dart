@@ -28,24 +28,17 @@ class PostDoc {
   String get slug => (meta['slug'] ?? '').isEmpty
       ? fileSlug.toLowerCase().replaceAll(RegExp(r'\s+'), '-')
       : meta['slug']!;
-  String get summary => meta['summary'] ?? '';
   String get date => meta['date'] ?? '';
   List<String> get tags => parseTags(meta['tags']);
 
   /// 写入时把字段回填进 meta，未知字段（含 slug）原样保留。
   void applyMeta({
     required String title,
-    required String summary,
     required String date,
     required List<String> tags,
     required String dir,
   }) {
     meta['title'] = title;
-    if (summary.isEmpty) {
-      meta.remove('summary');
-    } else {
-      meta['summary'] = summary;
-    }
     if (date.isEmpty) {
       meta.remove('date');
     } else {
@@ -128,13 +121,13 @@ ParsedDoc splitFrontmatter(String raw) {
     final idx = trimmed.indexOf(':');
     if (idx <= 0) continue;
     final key = trimmed.substring(0, idx).trim();
+    if (key == 'summary') continue;
     var value = trimmed.substring(idx + 1).trim();
     if (value.length >= 2) {
       final first = value[0];
       final last = value[value.length - 1];
       if ((first == '"' && last == '"') || (first == "'" && last == "'")) {
-        if (first == '"' &&
-            (key == 'title' || key == 'slug' || key == 'summary')) {
+        if (first == '"' && (key == 'title' || key == 'slug')) {
           try {
             value = jsonDecode(value) as String;
           } on FormatException {
@@ -153,12 +146,13 @@ ParsedDoc splitFrontmatter(String raw) {
 String buildFrontmatter(Map<String, String> meta, String body) {
   final buf = StringBuffer('---\n');
   meta.forEach((k, v) {
+    if (k == 'summary') return;
     buf
       ..write(k)
       ..write(': ')
       ..write(switch (k) {
         'dir' => categoryValue(v),
-        'title' || 'slug' || 'summary' => jsonEncode(v),
+        'title' || 'slug' => jsonEncode(v),
         _ => v,
       })
       ..write('\n');

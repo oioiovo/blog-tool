@@ -3,12 +3,15 @@ import 'dart:convert';
 import 'dart:io';
 
 import 'package:file_picker/file_picker.dart';
+import 'package:url_launcher/url_launcher.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_markdown/flutter_markdown.dart';
 
 import 'doc.dart';
+import 'tag_editor.dart';
 import 'outline.dart';
+import 'preview_blocks.dart';
 import 'repo.dart';
 import 'ui.dart';
 
@@ -49,24 +52,21 @@ class EditorView extends StatefulWidget {
 
 class EditorViewState extends State<EditorView> {
   late final TextEditingController _title;
-  // 保留旧版自动草稿的文件名槽位，保存时始终以磁盘路径为准。
+  // 保留旧版草稿中的文件名、日期、目录槽位，恢复时忽略这些只读字段。
   late final TextEditingController _slug;
   late final TextEditingController _date;
   late final TextEditingController _tags;
-  late final TextEditingController _summary;
   late final TextEditingController _dir;
   late final TextEditingController _content;
 
   EditorMode? _preference;
   bool _busy = false;
-  bool _expanded = false;
   List<TextEditingController> get _fields => [
     _title,
     _slug,
     _date,
     _tags,
     _dir,
-    _summary,
     _content,
   ];
   late List<String> _saved;
@@ -130,9 +130,20 @@ class EditorViewState extends State<EditorView> {
     final values = _recover!;
     _recover = null;
     for (var i = 0; i < values.length; i++) {
-      if (_fields[i] != _slug) _fields[i].text = values[i];
+      final field = _fields[i];
+      if (field == _slug || field == _date || field == _dir) {
+        continue;
+      }
+      field.text = values[i];
     }
     setState(() {});
+  }
+
+  @override
+  void reassemble() {
+    super.reassemble();
+    if (_saved.length == 7) _saved.removeAt(5);
+    if (_recover?.length == 7) _recover!.removeAt(5);
   }
 
   bool get _dirty =>
@@ -145,12 +156,11 @@ class EditorViewState extends State<EditorView> {
     _title = TextEditingController(text: doc?.meta['title'] ?? '');
     _slug = TextEditingController(text: doc?.fileSlug ?? '');
     _date = TextEditingController(
-      text: doc?.meta['date'] ?? (widget.readme ? '' : todayIso()),
+      text: doc?.date ?? (widget.readme ? '' : todayIso()),
     );
     _tags = TextEditingController(
-      text: (doc?.tags ?? const <String>[]).join(', '),
+      text: jsonEncode(doc?.tags ?? const <String>[]),
     );
-    _summary = TextEditingController(text: doc?.summary ?? '');
     // 分类 dir 与文件实际位置解耦：初值取 frontmatter 的 dir，新建文章时沿用所在目录
     _dir = TextEditingController(text: doc?.category ?? widget.newDir);
     _content = MarkdownController(text: doc?.content ?? '');
@@ -162,6 +172,8 @@ class EditorViewState extends State<EditorView> {
       try {
         final values = (jsonDecode(_draft!.readAsStringSync()) as List)
             .cast<String>();
+        // 旧草稿的第六项是手写摘要，最后一项才是正文。
+        if (values.length == 7) values.removeAt(5);
         if (values.length == _fields.length) {
           _recover = values;
           WidgetsBinding.instance.addPostFrameCallback((_) {
@@ -188,7 +200,6 @@ class EditorViewState extends State<EditorView> {
     _slug.dispose();
     _date.dispose();
     _tags.dispose();
-    _summary.dispose();
     _dir.dispose();
     _bodyFocus.dispose();
     _content.dispose();
@@ -276,7 +287,6 @@ class EditorViewState extends State<EditorView> {
 
       // 文件落在实际目录，frontmatter 的 dir 只表示分类，两者互不覆盖
       final physicalDir = widget.doc?.dir ?? '';
-      final categoryText = _dir.text.trim().replaceAll('\\', '/');
       final doc = PostDoc(
         dir: physicalDir,
         fileSlug: slugText,
@@ -285,14 +295,9 @@ class EditorViewState extends State<EditorView> {
       );
       doc.applyMeta(
         title: titleText.isEmpty ? slugText : titleText,
-        summary: _summary.text.trim(),
-        date: _date.text.trim(),
-        tags: _tags.text
-            .split(',')
-            .map((t) => t.trim())
-            .where((t) => t.isNotEmpty)
-            .toList(),
-        dir: categoryText,
+        date: widget.doc?.date ?? _date.text,
+        tags: parseTags(_tags.text),
+        dir: widget.doc?.category ?? widget.newDir,
       );
       widget.repo.writePost(
         doc,
@@ -413,7 +418,7 @@ class EditorViewState extends State<EditorView> {
                             ),
                           ],
                         ),
-                      if (!widget.readme) _metaPanel(narrow, short),
+                      if (!widget.readme) _articleHeader(narrow, short),
                     ],
                   ),
                 ),
@@ -431,12 +436,14 @@ class EditorViewState extends State<EditorView> {
                       Icon(
                         _dirty ? Icons.circle : Icons.check,
                         size: 12,
-                        color: _dirty ? Tone.accent : Tone.primary,
+                        color: _dirty
+                            ? context.tone.accent
+                            : context.tone.primary,
                       ),
                       const SizedBox(width: 7),
                       Text(
                         _dirty ? '未保存' : '已保存到本地',
-                        style: sans(size: 12, color: Tone.mutedFg),
+                        style: sans(size: 12, color: context.tone.mutedFg),
                       ),
                       const SizedBox(width: 12),
                       Expanded(
@@ -444,7 +451,7 @@ class EditorViewState extends State<EditorView> {
                           '$_stats    Markdown   UTF-8',
                           textAlign: TextAlign.end,
                           overflow: TextOverflow.ellipsis,
-                          style: sans(size: 12, color: Tone.mutedFg),
+                          style: sans(size: 12, color: context.tone.mutedFg),
                         ),
                       ),
                     ],
@@ -468,8 +475,8 @@ class EditorViewState extends State<EditorView> {
           ].join('  /  ');
     return Container(
       padding: EdgeInsets.symmetric(horizontal: 8, vertical: short ? 2 : 8),
-      decoration: const BoxDecoration(
-        border: Border(bottom: BorderSide(color: Tone.border)),
+      decoration: BoxDecoration(
+        border: Border(bottom: BorderSide(color: context.tone.border)),
       ),
       child: LayoutBuilder(
         builder: (context, box) => Row(
@@ -486,7 +493,7 @@ class EditorViewState extends State<EditorView> {
                   box.maxWidth < 680 ? path.split('  /  ').last : path,
                   maxLines: 1,
                   overflow: TextOverflow.ellipsis,
-                  style: sans(size: 13, color: Tone.mutedFg),
+                  style: sans(size: 13, color: context.tone.mutedFg),
                 ),
               ),
             ),
@@ -540,19 +547,36 @@ class EditorViewState extends State<EditorView> {
               PopupMenuButton<String>(
                 icon: const Icon(Icons.more_horiz),
                 tooltip: '文章操作',
-                onSelected: (action) {
-                  if (action == 'history') {
-                    widget.onHistory?.call();
-                  } else {
-                    _delete();
-                  }
-                },
+                onSelected: _articleAction,
                 itemBuilder: (_) => [
+                  if (widget.doc case final doc?) ...[
+                    _linkItem('id', Icons.tag, '复制文章 ID', doc.slug),
+                    _linkItem(
+                      'url',
+                      Icons.link,
+                      '复制访问链接',
+                      widget.repo.postUrl(doc.slug),
+                    ),
+                    const PopupMenuItem(
+                      value: 'open',
+                      child: Row(
+                        children: [
+                          Icon(Icons.open_in_new, size: 17),
+                          SizedBox(width: 10),
+                          Text('在浏览器中打开'),
+                        ],
+                      ),
+                    ),
+                    const PopupMenuDivider(),
+                  ],
                   if (widget.onHistory != null)
-                    const PopupMenuItem(value: 'history', child: Text('文章历史')),
-                  const PopupMenuItem(
+                    PopupMenuItem(value: 'history', child: Text('文章历史')),
+                  PopupMenuItem(
                     value: 'delete',
-                    child: Text('删除文章', style: TextStyle(color: Tone.danger)),
+                    child: Text(
+                      '删除文章',
+                      style: TextStyle(color: context.tone.danger),
+                    ),
                   ),
                 ],
               ),
@@ -566,7 +590,7 @@ class EditorViewState extends State<EditorView> {
     required IconData icon,
     required String label,
     required VoidCallback onTap,
-    Color color = Tone.fg,
+    Color? color,
   }) {
     return InkWell(
       onTap: onTap,
@@ -575,7 +599,9 @@ class EditorViewState extends State<EditorView> {
         padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 11),
         decoration: BoxDecoration(
           border: Border.all(
-            color: color == Tone.danger ? Tone.danger : Tone.border,
+            color: color == context.tone.danger
+                ? context.tone.danger
+                : context.tone.border,
           ),
           borderRadius: BorderRadius.circular(6),
         ),
@@ -598,10 +624,13 @@ class EditorViewState extends State<EditorView> {
         onTap: () => setState(() => _preference = mode),
         child: Container(
           padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 11),
-          color: active ? Tone.selected : Colors.transparent,
+          color: active ? context.tone.selected : Colors.transparent,
           child: Text(
             label,
-            style: sans(size: 13, color: active ? Tone.primary : Tone.fg),
+            style: sans(
+              size: 13,
+              color: active ? context.tone.primary : context.tone.fg,
+            ),
           ),
         ),
       );
@@ -609,7 +638,7 @@ class EditorViewState extends State<EditorView> {
 
     return Container(
       decoration: BoxDecoration(
-        border: Border.all(color: Tone.border),
+        border: Border.all(color: context.tone.border),
         borderRadius: BorderRadius.circular(6),
       ),
       clipBehavior: Clip.antiAlias,
@@ -617,61 +646,87 @@ class EditorViewState extends State<EditorView> {
         mainAxisSize: MainAxisSize.min,
         children: [
           item('编辑', EditorMode.edit),
-          Container(width: 1, height: 14, color: Tone.border),
+          Container(width: 1, height: 14, color: context.tone.border),
           item('分屏', EditorMode.split),
-          Container(width: 1, height: 14, color: Tone.border),
+          Container(width: 1, height: 14, color: context.tone.border),
           item('预览', EditorMode.preview),
         ],
       ),
     );
   }
 
-  Widget _field(String hint, TextEditingController controller) {
-    return TextField(
-      controller: controller,
-      style: mono(size: 12),
-      decoration: InputDecoration(labelText: hint),
-    );
-  }
-
-  late final String _postUrl = widget.repo.postUrl(widget.doc!.slug);
-
-  Widget _copyRow(String label, String value) {
-    return Row(
-      children: [
-        SizedBox(
-          width: 68,
-          child: Text(label, style: sans(size: 12, color: Tone.mutedFg)),
-        ),
-        Expanded(
-          child: Tooltip(
-            message: value,
-            child: Text(
-              value,
-              style: mono(size: 12),
-              maxLines: 1,
-              overflow: TextOverflow.ellipsis,
+  PopupMenuItem<String> _linkItem(
+    String action,
+    IconData icon,
+    String label,
+    String value,
+  ) {
+    return PopupMenuItem(
+      value: action,
+      child: Row(
+        children: [
+          Icon(icon, size: 17),
+          const SizedBox(width: 10),
+          Expanded(
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                Text(label),
+                Tooltip(
+                  message: value,
+                  child: Text(
+                    value,
+                    style: mono(size: 11, color: context.tone.mutedFg),
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                  ),
+                ),
+              ],
             ),
           ),
-        ),
-        IconButton(
-          tooltip: '复制$label',
-          icon: const Icon(Icons.copy_outlined, size: 16),
-          visualDensity: VisualDensity.compact,
-          onPressed: () async {
-            try {
-              await Clipboard.setData(ClipboardData(text: value));
-              if (mounted) widget.onToast('已复制$label');
-            } catch (_) {
-              if (mounted) widget.onToast('复制失败');
-            }
-          },
-        ),
-      ],
+        ],
+      ),
     );
   }
 
-  Widget _metaPanel(bool narrow, bool short) {
+  Future<void> _articleAction(String action) async {
+    if (action == 'delete') {
+      await _delete();
+      return;
+    }
+    if (action == 'history') {
+      widget.onHistory?.call();
+      return;
+    }
+    final doc = widget.doc;
+    if (doc == null) return;
+    try {
+      if (action == 'open') {
+        final uri = Uri.tryParse(widget.repo.postUrl(doc.slug));
+        if (uri == null ||
+            !{'http', 'https'}.contains(uri.scheme) ||
+            uri.host.isEmpty) {
+          widget.onToast('请先配置有效的站点网址');
+          return;
+        }
+        if (!await launchUrl(uri, mode: LaunchMode.externalApplication) &&
+            mounted) {
+          widget.onToast('无法打开文章链接');
+        }
+        return;
+      }
+      final copyId = action == 'id';
+      await Clipboard.setData(
+        ClipboardData(text: copyId ? doc.slug : widget.repo.postUrl(doc.slug)),
+      );
+      if (mounted) widget.onToast(copyId ? '已复制文章 ID' : '已复制访问链接');
+    } catch (_) {
+      if (mounted) widget.onToast(action == 'open' ? '无法打开文章链接' : '复制失败');
+    }
+  }
+
+  Widget _articleHeader(bool narrow, bool short) {
     return Container(
       padding: EdgeInsets.fromLTRB(
         narrow ? 14 : 26,
@@ -679,9 +734,9 @@ class EditorViewState extends State<EditorView> {
         narrow ? 14 : 26,
         short ? 2 : 8,
       ),
-      decoration: const BoxDecoration(
-        color: Tone.card,
-        border: Border(bottom: BorderSide(color: Tone.border)),
+      decoration: BoxDecoration(
+        color: context.tone.card,
+        border: Border(bottom: BorderSide(color: context.tone.border)),
       ),
       child: Column(
         children: [
@@ -699,73 +754,52 @@ class EditorViewState extends State<EditorView> {
               focusedBorder: InputBorder.none,
             ),
           ),
-          Row(
-            children: [
-              const Icon(
-                Icons.calendar_today_outlined,
-                size: 15,
-                color: Tone.mutedFg,
-              ),
-              const SizedBox(width: 8),
-              Expanded(
-                child: Text(
-                  [
-                    _date.text,
-                    _dir.text,
-                    _tags.text,
-                  ].where((v) => v.isNotEmpty).join('     ·     '),
-                  overflow: TextOverflow.ellipsis,
-                  style: sans(size: 13, color: Tone.mutedFg),
-                ),
-              ),
-              TextButton.icon(
-                onPressed: () => setState(() => _expanded = !_expanded),
-                icon: Icon(
-                  _expanded ? Icons.expand_less : Icons.tune,
-                  size: 17,
-                ),
-                label: const Text('文章属性'),
-              ),
-            ],
+          const SizedBox(height: 6),
+          TagEditor(
+            tags: parseTags(_tags.text),
+            suggestions: widget.repo.tagSuggestions,
+            onChanged: (values) => _tags.text = jsonEncode(values),
           ),
-          if (_expanded) ...[
-            if (widget.doc case final doc?) ...[
-              _copyRow('文章 ID', doc.slug),
-              _copyRow('访问链接', _postUrl),
-            ],
-            LayoutBuilder(
-              builder: (context, box) {
-                final columns = box.maxWidth < 330
-                    ? 1
-                    : box.maxWidth < 730
-                    ? 2
-                    : 3;
-                final width = (box.maxWidth - 10 * (columns - 1)) / columns;
-                return Padding(
-                  padding: const EdgeInsets.only(top: 8),
-                  child: Wrap(
-                    spacing: 10,
-                    runSpacing: 14,
-                    children: [
-                      for (final pair in [
-                        ('日期 YYYY-MM-DD', _date),
-                        ('标签，逗号分隔', _tags),
-                        ('分类 dir', _dir),
-                      ])
-                        SizedBox(width: width, child: _field(pair.$1, pair.$2)),
-                    ],
-                  ),
-                );
-              },
+          if (_date.text.isNotEmpty || _dir.text.isNotEmpty)
+            Padding(
+              padding: const EdgeInsets.only(top: 8, bottom: 4),
+              child: Row(
+                children: [
+                  if (_date.text.isNotEmpty) ...[
+                    Icon(
+                      Icons.calendar_today_outlined,
+                      size: 14,
+                      color: context.tone.mutedFg,
+                    ),
+                    const SizedBox(width: 6),
+                    Text(
+                      _date.text,
+                      style: sans(size: 12, color: context.tone.mutedFg),
+                    ),
+                    const SizedBox(width: 16),
+                  ],
+                  if (_dir.text.isNotEmpty) ...[
+                    Icon(
+                      Icons.folder_outlined,
+                      size: 16,
+                      color: context.tone.mutedFg,
+                    ),
+                    const SizedBox(width: 6),
+                    Expanded(
+                      child: Tooltip(
+                        message: _dir.text,
+                        child: Text(
+                          _dir.text,
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
+                          style: sans(size: 12, color: context.tone.mutedFg),
+                        ),
+                      ),
+                    ),
+                  ],
+                ],
+              ),
             ),
-            const SizedBox(height: 14),
-            TextField(
-              controller: _summary,
-              style: sans(size: 12),
-              maxLines: 1,
-              decoration: const InputDecoration(labelText: '摘要'),
-            ),
-          ],
         ],
       ),
     );
@@ -794,7 +828,7 @@ class EditorViewState extends State<EditorView> {
   }
 
   Widget _pane(String label, Widget child) => ColoredBox(
-    color: label == 'MARKDOWN' ? Tone.bg : Colors.white,
+    color: label == 'MARKDOWN' ? context.tone.bg : context.tone.panel,
     child: Column(
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
@@ -802,7 +836,11 @@ class EditorViewState extends State<EditorView> {
           padding: const EdgeInsets.fromLTRB(20, 16, 20, 0),
           child: Text(
             label,
-            style: sans(size: 12, color: Tone.mutedFg, weight: FontWeight.w600),
+            style: sans(
+              size: 12,
+              color: context.tone.mutedFg,
+              weight: FontWeight.w600,
+            ),
           ),
         ),
         Expanded(child: child),
@@ -831,15 +869,19 @@ class EditorViewState extends State<EditorView> {
   }
 
   Widget _previewPane() {
+    final spacing = ReadingSpacing();
     return Container(
-      color: Colors.white,
+      color: context.tone.panel,
       child: SingleChildScrollView(
         padding: const EdgeInsets.fromLTRB(20, 20, 20, 80),
         child: MarkdownBody(
           data: _content.text,
-          syntaxHighlighter: CodeHighlighter(),
+          builders: {'pre': PreviewBlockBuilder()},
+          paddingBuilders: {
+            for (final tag in ['p', 'blockquote', 'li', 'h2']) tag: spacing,
+          },
           selectable: true,
-          styleSheet: markdownSheet(),
+          styleSheet: markdownSheet(context),
           onTapLink: (text, href, title) {},
           sizedImageBuilder: (config) => _buildImage(config.uri.toString()),
         ),
@@ -852,7 +894,16 @@ class EditorViewState extends State<EditorView> {
     if (localPath != null) {
       return ConstrainedBox(
         constraints: const BoxConstraints(maxWidth: 660),
-        child: Image.file(File(localPath), fit: BoxFit.contain),
+        child: localPath.toLowerCase().endsWith('.svg')
+            ? SvgPreview(
+                localPath,
+                key: ValueKey((localPath, File(localPath).statSync().modified)),
+              )
+            : Image.file(
+                File(localPath),
+                fit: BoxFit.contain,
+                errorBuilder: (_, _, _) => _missingImage(ref, reason: '图片解码失败'),
+              ),
       );
     }
     if (ref.startsWith('http://') || ref.startsWith('https://')) {
@@ -860,21 +911,24 @@ class EditorViewState extends State<EditorView> {
         constraints: const BoxConstraints(maxWidth: 660),
         child: Image.network(
           ref,
-          errorBuilder: (_, _, _) => _missingImage(ref),
+          errorBuilder: (_, _, _) => _missingImage(ref, reason: '网络图片加载失败'),
         ),
       );
     }
     return _missingImage(ref);
   }
 
-  Widget _missingImage(String ref) {
+  Widget _missingImage(String ref, {String reason = '图片缺失'}) {
     return Container(
       padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 8),
       decoration: BoxDecoration(
-        color: Tone.muted,
+        color: context.tone.muted,
         borderRadius: BorderRadius.circular(6),
       ),
-      child: Text('图片缺失：$ref', style: mono(size: 12, color: Tone.mutedFg)),
+      child: Text(
+        '$reason：$ref',
+        style: mono(size: 12, color: context.tone.mutedFg),
+      ),
     );
   }
 }

@@ -1,11 +1,14 @@
+import 'dart:convert';
 import 'package:blog_admin/src/adaptive_header.dart';
 import 'dart:io';
+import 'package:blog_admin/src/doc.dart' show todayIso;
 
 import 'package:blog_admin/src/app_shell.dart';
 import 'package:blog_admin/src/posts_view.dart';
 import 'package:blog_admin/src/repo.dart';
 import 'package:blog_admin/src/ui.dart';
 import 'package:flutter/gestures.dart';
+import 'package:flutter/services.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_markdown/flutter_markdown.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -26,7 +29,7 @@ void main() {
     File(
       p.join(tmp.path, 'content', 'posts', 'notes', 'hello.md'),
     ).writeAsStringSync(
-      '---\ntitle: Hello World\ndate: 2026-01-02\ndir: android/framework\ntags: ["a"]\n---\n\n## 小标题\n\n正文内容',
+      '---\ntitle: Hello World\nsummary: "原有手写摘要"\ndate: 2026-01-02\ndir: android/framework\ntags: ["a"]\n---\n\n## 小标题\n\n正文内容',
     );
     File(
       p.join(tmp.path, 'config', 'site.json'),
@@ -89,6 +92,7 @@ void main() {
       p.join(tmp.path, 'content', 'posts', 'notes', 'hello.md'),
     ).readAsStringSync();
     expect(saved, contains('title: "Hello Edited"'));
+    expect(saved, isNot(contains('summary:')));
     expect(saved, contains('## 小标题'));
     // 分类字段属于 frontmatter，不能被文件所在目录覆盖
     expect(saved, contains('dir: android/framework'));
@@ -111,12 +115,20 @@ void main() {
     await tester.pumpAndSettle();
     await tester.tap(find.text('Hello World'));
     await tester.pumpAndSettle();
-    await tester.tap(find.text('文章属性'));
-    await tester.pumpAndSettle();
-    expect(find.text('android/framework'), findsOneWidget);
+    expect(find.textContaining('android/framework'), findsOneWidget);
+    expect(find.textContaining('2026-01-02'), findsOneWidget);
+    expect(find.text('日期 YYYY-MM-DD'), findsNothing);
+    expect(find.text('分类 dir'), findsNothing);
+    expect(find.text('添加标签'), findsOneWidget);
     await tester.tap(find.textContaining('图片库'));
     await tester.pumpAndSettle();
     await tester.tap(find.text('sample.png'));
+    await tester.pumpAndSettle();
+    expect(find.byType(InteractiveViewer), findsOneWidget);
+    await tester.tap(find.byTooltip('关闭预览'));
+    await tester.pumpAndSettle();
+    expect(find.text('未保存'), findsNothing);
+    await tester.tap(find.byTooltip('插入文章'));
     await tester.pumpAndSettle();
     expect(find.text('未保存'), findsOneWidget);
     await tester.tap(find.byTooltip('切换侧栏'));
@@ -127,9 +139,50 @@ void main() {
       File(
         p.join(tmp.path, 'content', 'posts', 'notes', 'hello.md'),
       ).readAsStringSync(),
-      contains('/blog/images/sample.png'),
+      contains('/images/sample.png'),
     );
     expect(find.text('已保存到本地'), findsOneWidget);
+  });
+
+  testWidgets('通过已有标签和回车添加，去重并按项移除，保存后保持标签数组', (tester) async {
+    final repo = BlogRepo(tmp.path);
+    File(
+      repo.postFile('', 'other'),
+    ).writeAsStringSync('---\ntitle: Other\ntags: [Android, Dart]\n---\n');
+    await pumpApp(tester);
+    await tester.tap(find.text('Hello World'));
+    await tester.pumpAndSettle();
+    Future<void> add(String text) async {
+      await tester.tap(find.widgetWithText(ActionChip, '添加标签'));
+      await tester.pumpAndSettle();
+      await tester.enterText(
+        find.descendant(
+          of: find.byType(AlertDialog),
+          matching: find.byType(TextField),
+        ),
+        text,
+      );
+      await tester.pumpAndSettle();
+    }
+
+    await add('andr');
+    expect(find.text('Dart'), findsNothing);
+    await tester.tap(find.text('Android'));
+    await tester.pumpAndSettle();
+    await add(' android ');
+    expect(find.text('文章已有此标签'), findsOneWidget);
+    await tester.tap(find.text('取消'));
+    await tester.pumpAndSettle();
+    await add('  系统设计  ');
+    await tester.testTextInput.receiveAction(TextInputAction.done);
+    await tester.pumpAndSettle();
+    expect(find.byType(InputChip), findsNWidgets(3));
+    await tester.tap(find.byTooltip('移除标签 a'));
+    await tester.pumpAndSettle();
+    expect(find.byType(InputChip), findsNWidgets(2));
+    await tester.tap(find.text('保存'));
+    await tester.pumpAndSettle();
+    expect(repo.readPost('notes', 'hello').tags, ['Android', '系统设计']);
   });
 
   testWidgets('未保存的文章可从自动草稿恢复，保存后清理草稿', (tester) async {
@@ -153,6 +206,13 @@ void main() {
     await tester.pumpAndSettle();
     await tester.tap(find.text('保留草稿并关闭'));
     await tester.pumpAndSettle();
+    final draft = recovery.listSync().single as File;
+    final values = jsonDecode(draft.readAsStringSync()) as List;
+    expect(values, hasLength(6));
+    values.insert(5, '旧草稿摘要');
+    draft.writeAsStringSync(jsonEncode(values));
+    final repo = BlogRepo(tmp.path);
+    repo.movePost('notes', 'hello', 'notes/new');
     await tester.tap(find.text('Hello World'));
     await tester.pumpAndSettle();
     await tester.tap(find.text('恢复到编辑器'));
@@ -161,6 +221,9 @@ void main() {
     await tester.tap(find.text('保存'));
     await tester.pumpAndSettle();
     expect(recovery.listSync(), isEmpty);
+    final restored = repo.readPost('notes', 'hello');
+    expect(restored.date, '2026-01-02');
+    expect(restored.category, 'notes/new');
   });
 
   testWidgets('恢复一篇文章只更新相应标签，后台修改仍会阻止同步', (tester) async {
@@ -387,11 +450,28 @@ void main() {
     await pumpApp(tester);
     await tester.tap(find.text('Hello World'));
     await tester.pumpAndSettle();
-    await tester.tap(find.text('文章属性'));
-    await tester.pumpAndSettle();
-    expect(find.text('https://example.com/posts/hello/'), findsOneWidget);
-    expect(find.byTooltip('复制文章 ID'), findsOneWidget);
-    expect(find.byTooltip('复制访问链接'), findsOneWidget);
+    expect(find.text('文章属性'), findsNothing);
+    expect(find.text('摘要'), findsNothing);
+    final copied = <String>[];
+    final messenger = tester.binding.defaultBinaryMessenger;
+    messenger.setMockMethodCallHandler(SystemChannels.platform, (call) async {
+      if (call.method == 'Clipboard.setData') {
+        copied.add(call.arguments['text'] as String);
+      }
+      return null;
+    });
+    addTearDown(
+      () => messenger.setMockMethodCallHandler(SystemChannels.platform, null),
+    );
+    for (final label in ['复制文章 ID', '复制访问链接']) {
+      await tester.tap(find.byTooltip('文章操作'));
+      await tester.pumpAndSettle();
+      expect(find.text('在浏览器中打开'), findsOneWidget);
+      expect(find.text('https://example.com/posts/hello/'), findsOneWidget);
+      await tester.tap(find.text(label));
+      await tester.pumpAndSettle();
+    }
+    expect(copied, ['hello', 'https://example.com/posts/hello/']);
   });
 
   testWidgets('新建时分层选择目录，取消保留原目录及标题', (tester) async {
@@ -454,6 +534,8 @@ void main() {
     final created = repo.readPost('', post.fileSlug);
     expect(created.meta['slug'], post.fileSlug);
     expect(created.category, 'android/framework');
+    expect(created.date, todayIso());
+    expect(created.meta.containsKey('summary'), isFalse);
   });
 
   testWidgets('站点配置页读取三个配置文件', (tester) async {

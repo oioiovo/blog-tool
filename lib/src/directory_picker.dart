@@ -56,7 +56,7 @@ Future<String?> pickDirectory(
                   ),
                   enabled: !active,
                   selected: chosen,
-                  selectedTileColor: Tone.selected,
+                  selectedTileColor: context.tone.selected,
                   trailing: active
                       ? const Text('当前目录')
                       : chosen

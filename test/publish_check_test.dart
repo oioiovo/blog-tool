@@ -29,7 +29,6 @@ void main() {
       'tags: invalid',
       'dir: ../a',
       'tags: [',
-      'summary: {}',
     ]) {
       expect(
         () => PublishCheck().add(

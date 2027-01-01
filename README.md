@@ -14,6 +14,18 @@ macOS 保留 App Sandbox，默认数据路径为 `~/Library/Containers/com.oioio
 
 需要支持 `git merge-tree --write-tree` 的 Git。macOS 会检测 Command Line Tools、Xcode 和 Homebrew 中的 Git。找不到时可在终端运行 `xcode-select --install`。Linux 需安装 libsecret 和系统密钥环服务。
 
+## Markdown 预览
+
+macOS 的分屏和预览模式支持 Mermaid 围栏代码块。点击图表可放大，滚轮或双指缩放，拖动查看局部，按 Esc 关闭。语法错误时保留源码并显示诊断。其他平台暂时仅显示图表源码。
+
+内置 Mermaid 12.2.0 的浏览器发行文件和 MIT 许可证位于 `assets/mermaid/`。图表由本机 WebKit 离线生成，不会上传到渲染服务。升级时同步替换 npm 包中的 `dist/mermaid.min.js` 和 `LICENSE`。修改原生桥接代码或引擎后请重新构建应用。
+
+## 窗口与主题
+
+应用跟随系统切换明暗主题。拖动文章侧栏右侧的分隔线可调整宽度，双击恢复默认宽度。窄窗口会临时缩小侧栏或切换为抽屉，放大窗口后恢复之前的宽度。侧栏宽度、收起状态、目录折叠和图片库展开状态保存在本机应用数据目录的 `layout.json`，不随博客同步。
+
+macOS 使用系统窗口自动保存机制，Windows 在当前用户注册表中记录常规窗口尺寸，Linux 保存到用户配置目录的 `window.ini`。
+
 ## 文章工作区
 
 - 点击文章会在独立标签中打开，切换时保留未保存的内容。右上角可以查看所有标签或按大纲跳转到正文中的 Markdown 标题。大纲支持一至六级井号标题，跳过代码围栏。
@@ -73,4 +85,17 @@ flutter test
 
 同步测试使用临时本地裸仓库和两个客户端，不向真实的 GitHub 仓库推送。
 
-在本仓库推送 `v*` 标签或手动运行 Build Desktop App 工作流，可生成 Windows 和 macOS 安装包。博客网站的部署仍由博客仓库管理。
+## 自动构建与发布
+
+[下载最新版本](https://github.com/oioiovo/blog-tool/releases/latest) · [查看构建记录](https://github.com/oioiovo/blog-tool/actions/workflows/build-desktop.yml)
+
+推送到 main、向 main 提交 PR 或手动运行 Build Desktop App，都会在 Windows 和 macOS 上执行检查、测试并打包。临时产物保留 14 天。Windows x64 请完整解压后运行 `blog_admin.exe`。macOS 通用包内含 `Blog Admin.app`，支持 Apple 芯片和 Intel。当前未配置 Windows 发行商签名和 Apple Developer ID 签名、公证。
+
+发布正式版时，先更新 `pubspec.yaml` 中的版本号及构建号，提交并推送。确认 CI 通过后，给对应提交推送匹配的版本标签。例如版本 `1.0.0+1` 对应 `v1.0.0`。
+
+```sh
+git tag -a v1.0.0 -m 'Blog Tool v1.0.0'
+git push origin v1.0.0
+```
+
+标签触发的双平台构建都成功后，工作流校验两个 ZIP 并创建 GitHub Release，附带 SHA256SUMS.txt。发布使用仓库内置 GITHUB_TOKEN，无需配置个人令牌。博客网站仍由博客仓库单独部署。

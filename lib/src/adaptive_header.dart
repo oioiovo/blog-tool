@@ -46,9 +46,9 @@ class AdaptiveHeader extends StatelessWidget {
               : 18,
           vertical: compact || MediaQuery.sizeOf(context).height < 620 ? 4 : 10,
         ),
-        decoration: const BoxDecoration(
-          color: Tone.card,
-          border: Border(bottom: BorderSide(color: Tone.border)),
+        decoration: BoxDecoration(
+          color: context.tone.card,
+          border: Border(bottom: BorderSide(color: context.tone.border)),
         ),
         child: Row(
           children: [
@@ -63,8 +63,8 @@ class AdaptiveHeader extends StatelessWidget {
               ],
               SizedBox(width: compact ? 8 : 20),
             ],
-            _tab('文章', 0, small),
-            _tab('站点配置', 1, small),
+            _tab(context, '文章', 0, small),
+            _tab(context, '站点配置', 1, small),
             const Spacer(),
             if (github != null && !small)
               if (wide)
@@ -87,7 +87,7 @@ class AdaptiveHeader extends StatelessWidget {
             if (sync != null) ...[
               if (wide) ...[
                 const SizedBox(width: 12),
-                Text(sync, style: sans(size: 12, color: Tone.mutedFg)),
+                Text(sync, style: sans(size: 12, color: context.tone.mutedFg)),
               ],
               if (!tiny)
                 IconButton(
@@ -161,7 +161,9 @@ class AdaptiveHeader extends StatelessWidget {
                 pending,
                 style: sans(
                   size: 13,
-                  color: changed > 0 ? const Color(0xFF855400) : Tone.mutedFg,
+                  color: changed > 0
+                      ? context.tone.warning
+                      : context.tone.mutedFg,
                 ),
               ),
             ],
@@ -171,7 +173,7 @@ class AdaptiveHeader extends StatelessWidget {
               child: FilledButton(
                 onPressed: ready ? () => onAction(HeaderAction.publish) : null,
                 style: FilledButton.styleFrom(
-                  backgroundColor: Tone.primary,
+                  backgroundColor: context.tone.primary,
                   shape: RoundedRectangleBorder(
                     borderRadius: BorderRadius.circular(7),
                   ),
@@ -201,7 +203,7 @@ class AdaptiveHeader extends StatelessWidget {
     },
   );
 
-  Widget _tab(String label, int index, bool iconOnly) {
+  Widget _tab(BuildContext context, String label, int index, bool iconOnly) {
     final active = tab == index;
     return Semantics(
       selected: active,
@@ -214,7 +216,7 @@ class AdaptiveHeader extends StatelessWidget {
           child: Container(
             padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
             decoration: BoxDecoration(
-              color: active ? Tone.selected : Colors.transparent,
+              color: active ? context.tone.selected : Colors.transparent,
               borderRadius: BorderRadius.circular(7),
             ),
             child: Row(
@@ -222,7 +224,7 @@ class AdaptiveHeader extends StatelessWidget {
                 Icon(
                   index == 0 ? Icons.article_outlined : Icons.tune,
                   size: 19,
-                  color: active ? Tone.primary : Tone.mutedFg,
+                  color: active ? context.tone.primary : context.tone.mutedFg,
                 ),
                 if (!iconOnly) ...[
                   const SizedBox(width: 7),
@@ -230,7 +232,7 @@ class AdaptiveHeader extends StatelessWidget {
                     label,
                     style: sans(
                       size: 14,
-                      color: active ? Tone.primary : Tone.fg,
+                      color: active ? context.tone.primary : context.tone.fg,
                       weight: FontWeight.w600,
                     ),
                   ),

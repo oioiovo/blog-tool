@@ -2,8 +2,10 @@ name: Build Desktop App
 
 on:
   push:
-    tags:
-      - 'v*'
+    branches: [main]
+    tags: ['v*']
+  pull_request:
+    branches: [main]
   workflow_dispatch:
 
 permissions:
@@ -11,54 +13,115 @@ permissions:
 
 jobs:
   build:
+    name: Build ${{ matrix.platform }}
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 35
     strategy:
       fail-fast: false
       matrix:
         include:
-          - os: windows-latest
-            artifact: blog-admin-windows
-            archive: blog-admin-windows.zip
-          - os: macos-latest
-            artifact: blog-admin-macos
-            archive: blog-admin-macos.zip
-    runs-on: ${{ matrix.os }}
+          - os: windows-2022
+            platform: windows-x64
+          - os: macos-15
+            platform: macos-universal
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+
+      - name: Check version and set archive name
+        shell: bash
+        run: |
+          set -euo pipefail
+          version=$(awk '/^version:/{print $2}' pubspec.yaml | cut -d+ -f1)
+          [[ "$version" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]]
+          if [[ "$GITHUB_REF_TYPE" == tag && "$GITHUB_REF_NAME" != "v$version" ]]; then
+            echo "::error::Tag must match pubspec.yaml (v$version)"
+            exit 1
+          fi
+          echo "ARCHIVE=blog-tool-v$version-${{ matrix.platform }}.zip" >> "$GITHUB_ENV"
 
       - uses: subosito/flutter-action@v2
         with:
+          flutter-version: '3.50.3'
           channel: stable
           cache: true
 
-      - name: Install dependencies
-        run: flutter pub get
+      - name: Install locked dependencies
+        shell: bash
+        run: |
+          # CI uses pub.dev with the same versions and package hashes as the local mirror.
+          sed -i.bak 's|https://pub.flutter-io.cn|https://pub.dev|g' pubspec.lock
+          flutter pub get --enforce-lockfile
 
       - name: Analyze
-        run: flutter analyze --no-fatal-infos
+        run: flutter analyze --no-pub --no-fatal-infos
 
       - name: Test
-        run: flutter test
+        run: flutter test --no-pub --timeout 2m
 
-      - name: Build (Windows)
-        if: runner.os == 'Windows'
-        run: flutter build windows --release
-
-      - name: Build (macOS)
-        if: runner.os == 'macOS'
-        run: flutter build macos --release
-
-      - name: Archive (Windows)
+      - name: Build and package Windows
         if: runner.os == 'Windows'
         shell: pwsh
-        run: Compress-Archive -Path 'build/windows/x64/runner/Release/*' -DestinationPath 'blog-admin-windows.zip'
+        run: |
+          flutter build windows --release --no-pub
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          $dir = 'build/windows/x64/runner/Release'
+          foreach ($file in 'blog_admin.exe','flutter_windows.dll','data/app.so','data/flutter_assets/assets/mermaid/mermaid.min.js') {
+            if (!(Test-Path "$dir/$file")) { throw "Missing $file" }
+          }
+          Compress-Archive -Path "$dir/*" -DestinationPath $env:ARCHIVE
 
-      # 本地构建未做签名与公证，产物仅供自用
-      - name: Archive (macOS)
+      - name: Build and package macOS
         if: runner.os == 'macOS'
-        run: ditto -c -k --sequesterRsrc --keepParent 'build/macos/Build/Products/Release/Blog Admin.app' 'blog-admin-macos.zip'
+        run: |
+          flutter build macos --release --no-pub
+          app='build/macos/Build/Products/Release/Blog Admin.app'
+          lipo "$app/Contents/MacOS/Blog Admin" -verify_arch arm64 x86_64
+          test -s "$app/Contents/Frameworks/App.framework/Resources/flutter_assets/assets/mermaid/mermaid.min.js"
+          ditto -c -k --sequesterRsrc --keepParent "$app" "$ARCHIVE"
 
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v7
         with:
-          name: ${{ matrix.artifact }}
-          path: ${{ matrix.archive }}
+          name: blog-tool-${{ matrix.platform }}
+          path: ${{ env.ARCHIVE }}
+          compression-level: 0
           if-no-files-found: error
+          retention-days: 14
+
+  release:
+    name: Publish GitHub Release
+    needs: build
+    if: github.event_name == 'push' && github.ref_type == 'tag'
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v8
+        with:
+          pattern: blog-tool-*
+          merge-multiple: true
+          path: dist
+      - name: Verify and publish both archives
+        working-directory: dist
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          for platform in windows-x64 macos-universal; do
+            unzip -tq "blog-tool-$GITHUB_REF_NAME-$platform.zip"
+          done
+          sha256sum *.zip > SHA256SUMS.txt
+          cat > notes.md <<'NOTES'
+          ## 博客管理工具
+
+          - Windows x64 请完整解压 ZIP，运行 blog_admin.exe，保留同目录下的 DLL 和 data 文件夹。
+          - macOS 通用版支持 Apple 芯片和 Intel。解压后将 Blog Admin.app 拖入「应用程序」。当前版本未使用 Developer ID 签名或公证。
+          - 首次启动需要联网，并安装支持 git merge-tree --write-tree 的 Git。macOS 可使用 Xcode Command Line Tools。
+          - Mermaid 和 SVG 预览目前仅支持 macOS。Windows 版本未做发行商签名。
+          - SHA256SUMS.txt 可用于核对下载文件。
+          NOTES
+          gh release create "$GITHUB_REF_NAME" *.zip SHA256SUMS.txt \
+            --repo "$GITHUB_REPOSITORY" --verify-tag \
+            --title "Blog Tool $GITHUB_REF_NAME" --notes-file notes.md --generate-notes

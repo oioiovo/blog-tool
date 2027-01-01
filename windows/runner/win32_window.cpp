@@ -18,6 +18,27 @@ namespace {
 
 constexpr const wchar_t kWindowClassName[] = L"FLUTTER_RUNNER_WIN32_WINDOW";
 
+// Use logical pixels so the saved size survives display scaling changes.
+constexpr wchar_t kLayoutKey[] = L"Software\\oioiovo\\BlogAdmin";
+struct SavedWindowSize {
+  DWORD width;
+  DWORD height;
+};
+
+void SaveWindowSize(HWND hwnd) {
+  if (IsZoomed(hwnd) || IsIconic(hwnd)) return;
+  RECT frame{};
+  if (!GetWindowRect(hwnd, &frame)) return;
+  const auto monitor = MonitorFromWindow(hwnd, MONITOR_DEFAULTTONEAREST);
+  const int dpi = static_cast<int>(FlutterDesktopGetDpiForMonitor(monitor));
+  if (dpi <= 0) return;
+  const SavedWindowSize saved{
+      static_cast<DWORD>(MulDiv(frame.right - frame.left, 96, dpi)),
+      static_cast<DWORD>(MulDiv(frame.bottom - frame.top, 96, dpi))};
+  RegSetKeyValueW(HKEY_CURRENT_USER, kLayoutKey, L"WindowSize", REG_BINARY,
+                  &saved, sizeof(saved));
+}
+
 /// Registry key for app theme preference.
 ///
 /// A value of 0 indicates apps should use dark mode. A non-zero or missing
@@ -134,10 +155,31 @@ bool Win32Window::Create(const std::wstring& title,
   UINT dpi = FlutterDesktopGetDpiForMonitor(monitor);
   double scale_factor = dpi / 96.0;
 
+  int width = Scale(size.width, scale_factor);
+  int height = Scale(size.height, scale_factor);
+  SavedWindowSize saved{};
+  DWORD bytes = sizeof(saved);
+  if (RegGetValueW(HKEY_CURRENT_USER, kLayoutKey, L"WindowSize", RRF_RT_REG_BINARY,
+                   nullptr, &saved, &bytes) == ERROR_SUCCESS && bytes == sizeof(saved)
+      && saved.width >= 320 && saved.height >= 300 && saved.width <= 32768
+      && saved.height <= 32768) {
+    width = Scale(static_cast<int>(saved.width), scale_factor);
+    height = Scale(static_cast<int>(saved.height), scale_factor);
+  }
+  MONITORINFO info{};
+  info.cbSize = sizeof(info);
+  if (GetMonitorInfo(monitor, &info)) {
+    const RECT& area = info.rcWork;
+    const int max_width = area.right - area.left - Scale(origin.x, scale_factor);
+    const int max_height = area.bottom - area.top - Scale(origin.y, scale_factor);
+    if (width > max_width) width = max_width;
+    if (height > max_height) height = max_height;
+  }
+
   HWND window = CreateWindow(
       window_class, title.c_str(), WS_OVERLAPPEDWINDOW,
       Scale(origin.x, scale_factor), Scale(origin.y, scale_factor),
-      Scale(size.width, scale_factor), Scale(size.height, scale_factor),
+      width, height,
       nullptr, nullptr, GetModuleHandle(nullptr), this);
 
   if (!window) {
@@ -179,6 +221,10 @@ Win32Window::MessageHandler(HWND hwnd,
                             WPARAM const wparam,
                             LPARAM const lparam) noexcept {
   switch (message) {
+    case WM_EXITSIZEMOVE:
+    case WM_CLOSE:
+      SaveWindowSize(hwnd);
+      break;
     case WM_DESTROY:
       window_handle_ = nullptr;
       Destroy();

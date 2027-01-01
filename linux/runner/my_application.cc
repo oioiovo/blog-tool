@@ -19,6 +19,41 @@ static void first_frame_cb(MyApplication* self, FlView* view) {
   gtk_widget_show(gtk_widget_get_toplevel(GTK_WIDGET(view)));
 }
 
+static gchar* layout_file() {
+  return g_build_filename(g_get_user_config_dir(), APPLICATION_ID,
+                          "window.ini", nullptr);
+}
+
+static gboolean save_window_size(GtkWidget* widget, GdkEvent*, gpointer) {
+  GtkWindow* window = GTK_WINDOW(widget);
+  GdkWindow* native = gtk_widget_get_window(widget);
+  if (!native || (gdk_window_get_state(native) &
+      (GDK_WINDOW_STATE_MAXIMIZED | GDK_WINDOW_STATE_FULLSCREEN |
+       GDK_WINDOW_STATE_ICONIFIED))) return FALSE;
+  gint width, height;
+  gtk_window_get_size(window, &width, &height);
+  g_autoptr(GKeyFile) file = g_key_file_new();
+  g_key_file_set_integer(file, "window", "width", width);
+  g_key_file_set_integer(file, "window", "height", height);
+  g_autofree gchar* path = layout_file();
+  g_autofree gchar* dir = g_path_get_dirname(path);
+  if (g_mkdir_with_parents(dir, 0700) == 0) {
+    g_key_file_save_to_file(file, path, nullptr);
+  }
+  return FALSE;
+}
+
+static void restore_window_size(GtkWindow* window) {
+  g_autoptr(GKeyFile) file = g_key_file_new();
+  g_autofree gchar* path = layout_file();
+  g_key_file_load_from_file(file, path, G_KEY_FILE_NONE, nullptr);
+  const gint width = g_key_file_get_integer(file, "window", "width", nullptr);
+  const gint height = g_key_file_get_integer(file, "window", "height", nullptr);
+  gtk_window_set_default_size(window, width >= 320 && width <= 32768 ? width : 1280,
+                              height >= 300 && height <= 32768 ? height : 720);
+  g_signal_connect(window, "delete-event", G_CALLBACK(save_window_size), nullptr);
+}
+
 // Implements GApplication::activate.
 static void my_application_activate(GApplication* application) {
   MyApplication* self = MY_APPLICATION(application);
@@ -59,7 +94,7 @@ static void my_application_activate(GApplication* application) {
         directory, "data", "flutter_assets", "assets", "icon.png", nullptr);
     gtk_window_set_icon_from_file(window, icon, nullptr);
   }
-  gtk_window_set_default_size(window, 1280, 720);
+  restore_window_size(window);
 
   g_autoptr(FlDartProject) project = fl_dart_project_new();
   fl_dart_project_set_dart_entrypoint_arguments(

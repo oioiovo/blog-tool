@@ -291,9 +291,9 @@ class SiteViewState extends State<SiteView> {
             if (!narrow)
               Ink(
                 width: compact ? 178 : 272,
-                decoration: const BoxDecoration(
-                  color: Tone.bg,
-                  border: Border(right: BorderSide(color: Tone.border)),
+                decoration: BoxDecoration(
+                  color: context.tone.bg,
+                  border: Border(right: BorderSide(color: context.tone.border)),
                 ),
                 child: ListView(
                   padding: const EdgeInsets.all(14),
@@ -304,13 +304,15 @@ class SiteViewState extends State<SiteView> {
                           borderRadius: BorderRadius.circular(8),
                         ),
                         selected: _page == i,
-                        selectedTileColor: Tone.selected,
+                        selectedTileColor: context.tone.selected,
                         leading: Icon(_icons[i], size: 19),
                         title: Text(
                           _pages[i],
                           style: sans(
                             size: 14,
-                            color: i == _page ? Tone.primary : Tone.fg,
+                            color: i == _page
+                                ? context.tone.primary
+                                : context.tone.fg,
                           ),
                         ),
                         onTap: () => setState(() => _page = i),
@@ -478,14 +480,14 @@ class SiteViewState extends State<SiteView> {
         width: double.infinity,
         padding: const EdgeInsets.all(24),
         decoration: BoxDecoration(
-          color: Tone.bg,
-          border: Border.all(color: Tone.border),
+          color: context.tone.bg,
+          border: Border.all(color: context.tone.border),
           borderRadius: BorderRadius.circular(12),
         ),
         child: Column(
           crossAxisAlignment: CrossAxisAlignment.start,
           children: [
-            Text('资料预览', style: sans(size: 13, color: Tone.mutedFg)),
+            Text('资料预览', style: sans(size: 13, color: context.tone.mutedFg)),
             const SizedBox(height: 24),
             Row(
               children: [
@@ -514,7 +516,10 @@ class SiteViewState extends State<SiteView> {
               child: Divider(),
             ),
             Text(values['title'] ?? '', style: sans(weight: FontWeight.w600)),
-            Text(values['description'] ?? '', style: sans(color: Tone.mutedFg)),
+            Text(
+              values['description'] ?? '',
+              style: sans(color: context.tone.mutedFg),
+            ),
           ],
         ),
       );
@@ -530,10 +535,10 @@ class SiteViewState extends State<SiteView> {
         child: Container(
           padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 8),
           decoration: BoxDecoration(
-            border: Border.all(color: Tone.border),
+            border: Border.all(color: context.tone.border),
             borderRadius: BorderRadius.circular(6),
           ),
-          child: Text(label, style: mono(size: 12, color: Tone.fg)),
+          child: Text(label, style: mono(size: 12, color: context.tone.fg)),
         ),
       ),
     );
@@ -547,7 +552,7 @@ class SiteViewState extends State<SiteView> {
         children: [
           Text(
             _labels[field.key] ?? field.key,
-            style: sans(size: 13, color: Tone.mutedFg),
+            style: sans(size: 13, color: context.tone.mutedFg),
           ),
           const SizedBox(height: 4),
           TextField(controller: field.controller, style: sans(size: 14)),
@@ -562,7 +567,7 @@ class SiteViewState extends State<SiteView> {
       borderRadius: BorderRadius.circular(4),
       child: Padding(
         padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 6),
-        child: Text('×', style: mono(size: 15, color: Tone.danger)),
+        child: Text('×', style: mono(size: 15, color: context.tone.danger)),
       ),
     );
   }
@@ -572,7 +577,7 @@ class SiteViewState extends State<SiteView> {
       margin: const EdgeInsets.only(bottom: 8),
       padding: const EdgeInsets.all(8),
       decoration: BoxDecoration(
-        border: Border.all(color: Tone.border),
+        border: Border.all(color: context.tone.border),
         borderRadius: BorderRadius.circular(6),
       ),
       child: Row(
@@ -597,7 +602,10 @@ class SiteViewState extends State<SiteView> {
                   materialTapTargetSize: MaterialTapTargetSize.shrinkWrap,
                   onChanged: (v) => setState(() => row.showStars = v ?? false),
                 ),
-                Text('显示 Star', style: mono(size: 11, color: Tone.mutedFg)),
+                Text(
+                  '显示 Star',
+                  style: mono(size: 11, color: context.tone.mutedFg),
+                ),
               ],
             ),
           ),
@@ -649,7 +657,7 @@ class SiteViewState extends State<SiteView> {
       margin: const EdgeInsets.only(bottom: 8),
       padding: const EdgeInsets.all(8),
       decoration: BoxDecoration(
-        border: Border.all(color: Tone.border),
+        border: Border.all(color: context.tone.border),
         borderRadius: BorderRadius.circular(6),
       ),
       child: LayoutBuilder(
@@ -679,7 +687,7 @@ class SiteViewState extends State<SiteView> {
                 materialTapTargetSize: MaterialTapTargetSize.shrinkWrap,
                 onChanged: (v) => setState(() => row.present = v ?? false),
               ),
-              Text('至今', style: sans(size: 12, color: Tone.mutedFg)),
+              Text('至今', style: sans(size: 12, color: context.tone.mutedFg)),
             ],
           );
           final role = Row(
