@@ -22,8 +22,12 @@ class PostDoc {
 
   bool get isNew => fileSlug.isEmpty;
 
+  String get category =>
+      (meta['dir'] ?? dir).split('/').where((s) => s.isNotEmpty).join('/');
   String get title => (meta['title'] ?? '').isEmpty ? fileSlug : meta['title']!;
-  String get slug => (meta['slug'] ?? '').isEmpty ? fileSlug : meta['slug']!;
+  String get slug => (meta['slug'] ?? '').isEmpty
+      ? fileSlug.toLowerCase().replaceAll(RegExp(r'\s+'), '-')
+      : meta['slug']!;
   String get summary => meta['summary'] ?? '';
   String get date => meta['date'] ?? '';
   List<String> get tags => parseTags(meta['tags']);
@@ -48,7 +52,7 @@ class PostDoc {
       meta['date'] = date;
     }
     meta['tags'] = jsonEncode(tags);
-    if (dir.isEmpty) {
+    if (dir.isEmpty && this.dir.isEmpty) {
       meta.remove('dir');
     } else {
       meta['dir'] = dir;
@@ -62,12 +66,13 @@ class DirNode {
 
   final String name;
 
-  /// 相对 content/posts 的路径，'/' 分隔，根节点为 ''
+  /// 逻辑分类路径，'/' 分隔，根节点为 ''
   final String path;
 
   final List<DirNode> dirs = [];
   final List<PostBrief> files = [];
 
+  int get count => files.length + dirs.fold<int>(0, (n, d) => n + d.count);
   Iterable<DirNode> get allDirs sync* {
     yield this;
     for (final d in dirs) {
@@ -82,12 +87,14 @@ class PostBrief {
     required this.fileSlug,
     required this.title,
     required this.date,
+    required this.slug,
   });
 
   final String dir;
   final String fileSlug;
   final String title;
   final String date;
+  final String slug;
 }
 
 class ParsedDoc {
@@ -126,7 +133,16 @@ ParsedDoc splitFrontmatter(String raw) {
       final first = value[0];
       final last = value[value.length - 1];
       if ((first == '"' && last == '"') || (first == "'" && last == "'")) {
-        value = value.substring(1, value.length - 1);
+        if (first == '"' &&
+            (key == 'title' || key == 'slug' || key == 'summary')) {
+          try {
+            value = jsonDecode(value) as String;
+          } on FormatException {
+            value = value.substring(1, value.length - 1);
+          }
+        } else {
+          value = value.substring(1, value.length - 1);
+        }
       }
     }
     meta[key] = value;
@@ -140,7 +156,11 @@ String buildFrontmatter(Map<String, String> meta, String body) {
     buf
       ..write(k)
       ..write(': ')
-      ..write(v)
+      ..write(switch (k) {
+        'dir' => categoryValue(v),
+        'title' || 'slug' || 'summary' => jsonEncode(v),
+        _ => v,
+      })
       ..write('\n');
   });
   buf
@@ -157,7 +177,10 @@ List<String> parseTags(String? raw) {
     try {
       final decoded = jsonDecode(v);
       if (decoded is List) {
-        return decoded.map((e) => e.toString().trim()).where((e) => e.isNotEmpty).toList();
+        return decoded
+            .map((e) => e.toString().trim())
+            .where((e) => e.isNotEmpty)
+            .toList();
       }
     } catch (_) {
       // 落到逗号分隔
@@ -171,18 +194,6 @@ List<String> parseTags(String? raw) {
       .toList();
 }
 
-/// 标题兜底生成 slug：保留中英文与数字，空白转 '-'
-String slugify(String input) {
-  final s = input
-      .trim()
-      .toLowerCase()
-      .replaceAll(RegExp(r'\s+'), '-')
-      .replaceAll(RegExp(r'[^0-9a-z\u4e00-\u9fa5\-_]'), '')
-      .replaceAll(RegExp(r'-{2,}'), '-')
-      .replaceAll(RegExp(r'^-+|-+$'), '');
-  return s;
-}
-
 String todayIso() {
   final now = DateTime.now();
   final m = now.month.toString().padLeft(2, '0');
@@ -192,3 +203,23 @@ String todayIso() {
 
 int wordCount(String text) =>
     text.split(RegExp(r'\s+')).where((w) => w.isNotEmpty).length;
+
+String categoryValue(String value) {
+  if (value.isNotEmpty &&
+      value
+          .split('/')
+          .any(
+            (part) =>
+                part.trim() != part ||
+                part.isEmpty ||
+                part == '.' ||
+                part == '..' ||
+                RegExp(r'[\x00-\x1f"\\]').hasMatch(part),
+          )) {
+    throw const FormatException('无效的分类路径');
+  }
+  return RegExp(r'^[a-zA-Z_][a-zA-Z0-9_/-]*$').hasMatch(value) &&
+          !{'true', 'false', 'null'}.contains(value.toLowerCase())
+      ? value
+      : jsonEncode(value);
+}

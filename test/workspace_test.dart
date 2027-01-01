@@ -42,6 +42,37 @@ void main() {
     await git(tmp.path, ['clone', origin, b]);
   });
   tearDown(() => tmp.deleteSync(recursive: true));
+  test('发布按最终快照检查重复 ID 和缺失内链，失败不更新远端', () async {
+    final ws = await openDevice(a);
+    final old = await git(origin, ['rev-parse', 'main']);
+    file(
+      ws.repo.root,
+      'two',
+    ).writeAsStringSync('---\ntitle: 新文\nslug: one\n---\n内容');
+    file(
+      ws.repo.root,
+      'three',
+    ).writeAsStringSync(post('[二](/blog/posts/two/)'));
+    await ws.checkpoint();
+    for (final name in ['two', 'three']) {
+      await expectLater(
+        ws.publish({'content/posts/$name.md'}, await ws.revision),
+        throwsA(
+          isA<SyncProblem>().having(
+            (e) => e.message,
+            '错误',
+            contains(name == 'two' ? '重复' : '不存在'),
+          ),
+        ),
+      );
+      expect(await git(origin, ['rev-parse', 'main']), old);
+    }
+    file(ws.repo.root, 'two').writeAsStringSync(post('内容'));
+    await ws.checkpoint();
+    await ws.publish(ws.changes.toSet(), await ws.revision);
+    expect(await git(origin, ['rev-parse', 'main']), isNot(old));
+  });
+
   test('本地版本、草稿与部分发布不影响开发分支', () async {
     file(a, 'one').writeAsStringSync('开发修改');
     await git(a, ['add', '.']);

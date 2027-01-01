@@ -6,6 +6,10 @@
 
 应用在系统应用支持目录下创建 `BlogAdmin`。其中 `repository/` 是独立的 Git 仓库，`drafts/` 保存未提交的自动草稿。最近的已保存版本由本地 Git 历史保留。卸载前请备份尚未上传的内容。
 
+新建和导入文章会自动分配 12 位小写字母和数字组成的随机 ID。导入视为新文章，即使源文件已有 slug 也会分配新 ID。已有文章不迁移，重命名只修改标题。
+
+文章树按 Markdown 中的 `dir` 分类，缺少该字段时沿用文件所在目录。新建和导入的文章保存在 `content/posts/` 根目录。移动文章或重命名分类会更新对应文章的 `dir`，保留文件位置。手动创建的空分类记录在本机的 `categories.json`，不会同步。删除分类会删除该分类和子分类中的文章文件。
+
 macOS 保留 App Sandbox，默认数据路径为 `~/Library/Containers/com.oioiovo.blogAdmin/Data/Library/Application Support/com.oioiovo.blogAdmin/BlogAdmin/`。无需选择博客目录。旧版外部工作目录不会自动迁移或删除。升级前请先备份未同步的文章和图片。
 
 需要支持 `git merge-tree --write-tree` 的 Git。macOS 会检测 Command Line Tools、Xcode 和 Homebrew 中的 Git。找不到时可在终端运行 `xcode-select --install`。Linux 需安装 libsecret 和系统密钥环服务。
@@ -41,6 +45,8 @@ macOS 保留 App Sandbox，默认数据路径为 `~/Library/Containers/com.oioio
 同步先保存本地仓库的内容变化，再获取远端分支。可以快进时直接快进，否则使用 Git 三方合并。遇到冲突时尝试按 Markdown 属性、JSON 字段及具备稳定标识的列表项合并。其余冲突可查看共同版本，选择本地、远端或编辑最终文本。保留两张同名图片时，远端副本使用新名称，完全来自远端的文章会更新标准 Markdown 图片路径。请手动核对双方都修改过的文章引用。
 
 暂缓处理会取消当次冲突合并，下次同步重新计算，未完成的选择需要重做。同步成功前不能发布。涉及源码的冲突请在外部 Git 工具中检查。
+
+发布前会检查最终版本中的文章 ID 冲突、元数据、冲突标记、Markdown 站内文章链接和本地图片引用。站内链接检查覆盖 /posts/ 和 /blog/posts/，不请求外部网址。
 
 发布前先保存当前编辑和站点配置。点击「发布」同步远端并选择文件，检查关联图片、重命名和删除清单，再确认推送。应用使用临时索引，以远端正式版本为父提交生成一次发布提交。发布范围为 `content/posts`、`content/README.md`、`public/images` 和站点的三个 JSON 配置文件。未发布内容继续保留。遇到远端抢先更新时重新同步和确认，应用不会强推。
 

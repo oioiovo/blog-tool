@@ -68,9 +68,10 @@ void main() {
     await pumpApp(tester);
 
     expect(find.text('选择一篇文章开始编辑'), findsOneWidget);
-    expect(find.text('hello.md').hitTestable(), findsOneWidget);
+    expect(find.text('Hello World').hitTestable(), findsOneWidget);
 
-    await tester.tap(find.text('hello.md'));
+    expect(find.byTooltip('hello.md'), findsOneWidget);
+    await tester.tap(find.text('Hello World'));
     await tester.pumpAndSettle();
 
     expect(find.text('保存'), findsOneWidget);
@@ -86,7 +87,7 @@ void main() {
     final saved = File(
       p.join(tmp.path, 'content', 'posts', 'notes', 'hello.md'),
     ).readAsStringSync();
-    expect(saved, contains('title: Hello Edited'));
+    expect(saved, contains('title: "Hello Edited"'));
     expect(saved, contains('## 小标题'));
     // 分类字段属于 frontmatter，不能被文件所在目录覆盖
     expect(saved, contains('dir: android/framework'));
@@ -104,10 +105,10 @@ void main() {
     final search = find.widgetWithText(TextField, '搜索标题或文件名');
     await tester.enterText(search, 'missing');
     await tester.pumpAndSettle();
-    expect(find.text('hello.md'), findsNothing);
+    expect(find.text('Hello World'), findsNothing);
     await tester.enterText(search, 'WORLD');
     await tester.pumpAndSettle();
-    await tester.tap(find.text('hello.md'));
+    await tester.tap(find.text('Hello World'));
     await tester.pumpAndSettle();
     await tester.tap(find.text('文章属性'));
     await tester.pumpAndSettle();
@@ -132,7 +133,7 @@ void main() {
 
   testWidgets('未保存的文章可从自动草稿恢复，保存后清理草稿', (tester) async {
     await pumpApp(tester);
-    await tester.tap(find.text('hello.md'));
+    await tester.tap(find.text('Hello World'));
     await tester.pumpAndSettle();
     await tester.enterText(
       find.widgetWithText(TextField, 'Hello World'),
@@ -143,7 +144,7 @@ void main() {
     expect(recovery.listSync(), hasLength(1));
     await tester.tap(find.text('README.md'));
     await tester.pumpAndSettle();
-    await tester.tap(find.text('hello.md'));
+    await tester.tap(find.text('Hello World'));
     await tester.pumpAndSettle();
     await tester.tap(find.text('恢复到编辑器'));
     await tester.pumpAndSettle();
@@ -153,60 +154,211 @@ void main() {
     expect(recovery.listSync(), isEmpty);
   });
 
-  test('移动文章不覆盖 frontmatter 分类', () {
+  test('按分类构建树，移动仅更新分类，显式根分类覆盖物理路径', () {
     final repo = BlogRepo(tmp.path);
+    expect(repo.readTree().dirs.single.name, 'android');
+    expect(repo.readTree().dirs.single.dirs.single.files.single.dir, 'notes');
     repo.movePost('notes', 'hello', '');
-
-    final moved = File(p.join(tmp.path, 'content', 'posts', 'hello.md'));
-    expect(moved.existsSync(), isTrue);
-    expect(
-      File(
-        p.join(tmp.path, 'content', 'posts', 'notes', 'hello.md'),
-      ).existsSync(),
-      isFalse,
-    );
-    expect(moved.readAsStringSync(), contains('dir: android/framework'));
+    expect(repo.readTree().files.single.fileSlug, 'hello');
+    expect(repo.readPost('notes', 'hello').content, contains('正文内容'));
+    expect(File(repo.postFile('', 'hello')).existsSync(), isFalse);
   });
 
-  test('目录改名只同步与旧路径匹配的 dir 字段', () {
+  test('重命名与删除按分类边界处理，保留未分类文章和其他文件', () {
     final repo = BlogRepo(tmp.path);
+    File(repo.postFile('notes', 'legacy')).writeAsStringSync('body');
     File(
-      p.join(tmp.path, 'content', 'posts', 'notes', 'linked.md'),
-    ).writeAsStringSync('---\ntitle: Linked\ndir: notes\n---\n\nbody');
+      repo.postFile('', 'other'),
+    ).writeAsStringSync('---\ndir: androidX\n---\nbody');
+    final flat = File(repo.postFile('', 'flat'))
+      ..writeAsStringSync(
+        '---\r\ndir: android\r\nslug: "quoted"\r\n---\r\n\r\nbody',
+      );
+    expect(repo.readTree().dirs.first.count, 2);
+    expect(
+      () => repo.renameDir('android', 'android/sub'),
+      throwsA(isA<FileSystemException>()),
+    );
+    repo.renameDir('android', 'dev/mobile');
+    expect(
+      flat.readAsStringSync(),
+      '---\r\ndir: dev/mobile\r\nslug: "quoted"\r\n---\r\n\r\nbody',
+    );
+    expect(repo.readPost('notes', 'hello').category, 'dev/mobile/framework');
+    repo.deleteDir('dev');
+    expect(repo.readTree().count, 2);
+    expect(repo.readPost('notes', 'legacy').category, 'notes');
+    expect(repo.readPost('', 'other').category, 'androidX');
+  });
 
-    repo.renameDir('notes', 'notes2');
+  test('空目录只在本机保存', () {
+    BlogRepo open() =>
+        BlogRepo(tmp.path, drafts: Directory(p.join(tmp.path, 'drafts')));
+    open().createDir('a/b');
+    expect(open().readTree().allDirs.map((d) => d.path), contains('a/b'));
+    expect(Directory(p.join(open().postsPath, 'a')).existsSync(), isFalse);
+    open().deleteDir('a');
+    expect(open().readTree().count, 1);
+  });
 
-    final decoupled = File(
-      p.join(tmp.path, 'content', 'posts', 'notes2', 'hello.md'),
-    ).readAsStringSync();
-    expect(decoupled, contains('dir: android/framework'));
+  for (final label in ['framework', 'Hello World']) {
+    testWidgets('右键按住再松开 $label 只弹出一层菜单', (tester) async {
+      await pumpApp(tester);
+      final gesture = await tester.startGesture(
+        tester.getCenter(find.text(label)),
+        kind: PointerDeviceKind.mouse,
+        buttons: kSecondaryButton,
+      );
+      await tester.pump(const Duration(milliseconds: 250));
+      expect(find.byType(PopupMenuItem<String>), findsNothing);
+      await gesture.up();
+      await tester.pumpAndSettle();
+      expect(find.text('重命名'), findsOneWidget);
+      expect(
+        find.text('新建目录'),
+        label == 'framework' ? findsOneWidget : findsNothing,
+      );
+      await tester.tapAt(const Offset(2, 2));
+      await tester.pumpAndSettle();
+      expect(find.byType(PopupMenuItem<String>), findsNothing);
+    });
+  }
 
-    final linked = File(
-      p.join(tmp.path, 'content', 'posts', 'notes2', 'linked.md'),
-    ).readAsStringSync();
-    expect(linked, contains('dir: notes2'));
+  testWidgets('移动文章可选择根目录和子目录，当前目录禁用', (tester) async {
+    File(
+      BlogRepo(tmp.path).postFile('', 'other'),
+    ).writeAsStringSync('---\ndir: android/framework\n---\nbody');
+    await pumpApp(tester);
+    final repo = BlogRepo(tmp.path);
+    for (final path in ['', 'android/framework']) {
+      await tester.tap(find.text('Hello World'), buttons: kSecondaryButton);
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('移动到...'));
+      await tester.pumpAndSettle();
+      expect(find.text('当前目录'), findsOneWidget);
+      expect(
+        tester
+            .widget<FilledButton>(find.widgetWithText(FilledButton, '移动'))
+            .onPressed,
+        isNull,
+      );
+      await tester.tap(
+        find.descendant(
+          of: find.byType(AlertDialog),
+          matching: find.text(path.isEmpty ? '根目录' : 'framework'),
+        ),
+      );
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('移动'));
+      await tester.pumpAndSettle();
+      expect(repo.readPost('notes', 'hello').category, path);
+    }
+  });
+
+  testWidgets('同名文章使用不同 ID，新建弹窗只需输入标题', (tester) async {
+    await pumpApp(tester);
+    final repo = BlogRepo(tmp.path);
+    final legacy = File(repo.postFile('notes', 'hello'));
+    final before = legacy.readAsStringSync();
+    for (var i = 0; i < 2; i++) {
+      await tester.tap(find.text('新建文章').first);
+      await tester.pumpAndSettle();
+      expect(
+        find.descendant(
+          of: find.byType(AlertDialog),
+          matching: find.byType(TextField),
+        ),
+        findsOneWidget,
+      );
+      await tester.enterText(
+        find.byKey(const ValueKey('new-post-title')),
+        '服务机制',
+      );
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('创建'));
+      await tester.pumpAndSettle();
+    }
+    final posts = repo.readTree().files;
+    expect(posts, hasLength(2));
+    expect(posts.map((f) => f.slug).toSet(), hasLength(2));
+    for (final post in posts) {
+      expect(post.fileSlug, matches(RegExp(r'^[a-z0-9]{12}$')));
+      expect(repo.readPost('', post.fileSlug).meta['slug'], post.fileSlug);
+    }
+    expect(legacy.readAsStringSync(), before);
+  });
+
+  testWidgets('旧文章展示原有链接，可复制 ID 与链接', (tester) async {
+    await pumpApp(tester);
+    await tester.tap(find.text('Hello World'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('文章属性'));
+    await tester.pumpAndSettle();
+    expect(find.text('https://example.com/posts/hello/'), findsOneWidget);
+    expect(find.byTooltip('复制文章 ID'), findsOneWidget);
+    expect(find.byTooltip('复制访问链接'), findsOneWidget);
+  });
+
+  testWidgets('新建时分层选择目录，取消保留原目录及标题', (tester) async {
+    await pumpApp(tester);
+    await tester.tap(find.text('新建文章').first);
+    await tester.pumpAndSettle();
+    await tester.enterText(
+      find.byKey(const ValueKey('new-post-title')),
+      '测试标题',
+    );
+    await tester.tap(find.text('根目录'));
+    await tester.pumpAndSettle();
+    expect(find.text('当前目录'), findsOneWidget);
+    expect(
+      tester
+          .widget<FilledButton>(find.widgetWithText(FilledButton, '确定'))
+          .onPressed,
+      isNull,
+    );
+    await tester.tap(find.text('framework').last);
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('取消').last);
+    await tester.pumpAndSettle();
+    expect(find.text('测试标题'), findsOneWidget);
+    await tester.tap(find.text('根目录'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('framework').last);
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('确定'));
+    await tester.pumpAndSettle();
+    expect(find.text('android/framework'), findsOneWidget);
   });
 
   testWidgets('右键新建文章', (tester) async {
     await pumpApp(tester);
 
-    await tester.tap(find.text('notes'), buttons: kSecondaryButton);
+    await tester.tap(find.text('framework'), buttons: kSecondaryButton);
     await tester.pumpAndSettle();
     expect(find.text('新建文章'), findsNWidgets(2));
 
     await tester.tap(find.text('新建文章').last);
     await tester.pumpAndSettle();
 
-    await tester.enterText(find.byType(TextField).last, 'new-post');
-    await tester.tap(find.text('确定'));
+    await tester.enterText(
+      find.byKey(const ValueKey('new-post-title')),
+      'New Post: 中文标题',
+    );
+    await tester.pumpAndSettle();
+    expect(find.text('链接标识（slug）'), findsNothing);
+    await tester.tap(find.text('创建'));
     await tester.pumpAndSettle();
 
-    expect(
-      File(
-        p.join(tmp.path, 'content', 'posts', 'notes', 'new-post.md'),
-      ).existsSync(),
-      isTrue,
-    );
+    final repo = BlogRepo(tmp.path);
+    final post = repo
+        .readTree()
+        .allDirs
+        .expand((d) => d.files)
+        .singleWhere((f) => f.title == 'New Post: 中文标题');
+    expect(post.dir, '');
+    final created = repo.readPost('', post.fileSlug);
+    expect(created.meta['slug'], post.fileSlug);
+    expect(created.category, 'android/framework');
   });
 
   testWidgets('站点配置页读取三个配置文件', (tester) async {
@@ -293,7 +445,7 @@ void main() {
 
   testWidgets('切换窗口尺寸时文章编辑状态、目录及配置页仍可使用', (tester) async {
     await pumpApp(tester);
-    await tester.tap(find.text('hello.md'));
+    await tester.tap(find.text('Hello World'));
     await tester.pumpAndSettle();
     await tester.enterText(
       find.widgetWithText(TextField, 'Hello World'),
@@ -315,7 +467,7 @@ void main() {
     }
     await tester.tap(find.byTooltip('切换侧栏'));
     await tester.pumpAndSettle();
-    expect(find.text('hello.md').hitTestable(), findsOneWidget);
+    expect(find.text('Hello World').hitTestable(), findsOneWidget);
     await tester.tap(find.byTooltip('收起目录'));
     await tester.pumpAndSettle();
     await tester.tap(find.byTooltip('切换编辑模式'));

@@ -3,7 +3,9 @@ import 'package:flutter_test/flutter_test.dart';
 
 void main() {
   test('解析 frontmatter 与正文', () {
-    final parsed = splitFrontmatter('---\ntitle: Hello\nslug: hello-world\n---\n\nbody here');
+    final parsed = splitFrontmatter(
+      '---\ntitle: Hello\nslug: hello-world\n---\n\nbody here',
+    );
     expect(parsed.meta['title'], 'Hello');
     expect(parsed.meta['slug'], 'hello-world');
     expect(parsed.body.trim(), 'body here');
@@ -39,12 +41,6 @@ void main() {
     expect(parseTags(''), isEmpty);
   });
 
-  test('slugify 保留中文并折叠空白', () {
-    expect(slugify('Hello World'), 'hello-world');
-    expect(slugify('  多  空格  '), '多-空格');
-    expect(slugify('a/b:c'), 'abc');
-  });
-
   test('applyMeta 回填并保留未知字段', () {
     final doc = PostDoc(
       dir: 'notes',
@@ -52,7 +48,13 @@ void main() {
       meta: <String, String>{'cover': 'a.png', 'tags': '[]'},
       content: '',
     );
-    doc.applyMeta(title: 'T', summary: 'S', date: '2026-01-01', tags: const ['k'], dir: 'notes');
+    doc.applyMeta(
+      title: 'T',
+      summary: 'S',
+      date: '2026-01-01',
+      tags: const ['k'],
+      dir: 'notes',
+    );
     expect(doc.meta['cover'], 'a.png');
     expect(doc.meta['title'], 'T');
     expect(doc.meta['dir'], 'notes');

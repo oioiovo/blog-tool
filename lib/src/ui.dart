@@ -194,11 +194,16 @@ Future<String?> promptText(
   );
 }
 
-Future<bool> confirmDialog(BuildContext context, String message,{String action='删除'}) async {
+Future<bool> confirmDialog(
+  BuildContext context,
+  String message, {
+  String action = '删除',
+}) async {
   final result = await showDialog<bool>(
     context: context,
     builder: (ctx) => AlertDialog(
-      scrollable:true,title: Text(message, style: sans(size: 14, height: 1.6)),
+      scrollable: true,
+      title: Text(message, style: sans(size: 14, height: 1.6)),
       titlePadding: const EdgeInsets.fromLTRB(20, 20, 20, 8),
       contentPadding: EdgeInsets.zero,
       content: const SizedBox.shrink(),
@@ -208,7 +213,9 @@ Future<bool> confirmDialog(BuildContext context, String message,{String action='
           child: const Text('取消'),
         ),
         FilledButton(
-          style: FilledButton.styleFrom(backgroundColor: action=='删除'?Tone.danger:Tone.primary),
+          style: FilledButton.styleFrom(
+            backgroundColor: action == '删除' ? Tone.danger : Tone.primary,
+          ),
           onPressed: () => Navigator.of(ctx).pop(true),
           child: Text(action),
         ),
@@ -226,14 +233,14 @@ class TreeRow extends StatefulWidget {
     required this.child,
     this.active = false,
     this.onTap,
-    this.onSecondaryTapDown,
+    this.onSecondaryTapUp,
   });
 
   final int depth;
   final Widget child;
   final bool active;
   final VoidCallback? onTap;
-  final GestureTapDownCallback? onSecondaryTapDown;
+  final GestureTapUpCallback? onSecondaryTapUp;
 
   @override
   State<TreeRow> createState() => _TreeRowState();
@@ -251,7 +258,7 @@ class _TreeRowState extends State<TreeRow> {
       child: GestureDetector(
         behavior: HitTestBehavior.opaque,
         onTap: widget.onTap,
-        onSecondaryTapDown: widget.onSecondaryTapDown,
+        onSecondaryTapUp: widget.onSecondaryTapUp,
         child: Container(
           margin: const EdgeInsets.symmetric(vertical: 1),
           padding: EdgeInsets.only(

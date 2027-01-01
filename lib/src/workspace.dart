@@ -4,10 +4,10 @@ import 'dart:io';
 
 import 'package:path/path.dart' as p;
 
-import 'doc.dart';
 import 'git_executable.dart';
 import 'merge_content.dart';
 import 'repo.dart';
+import 'publish_check.dart';
 
 const _scope = [
   'content/posts',
@@ -689,9 +689,7 @@ class Workspace {
       '--',
       ..._scope,
     ]);
-    final removed = paths.where(
-      (v) => v.startsWith('public/images/') && !names.contains(v),
-    );
+    final checks = PublishCheck();
     for (final name in names) {
       if (name.endsWith('.json') && paths.contains(name)) {
         final value = jsonDecode(await _git.run(['show', '$tree:$name']));
@@ -699,25 +697,21 @@ class Workspace {
           throw SyncProblem('配置格式错误：$name');
         }
       }
-      if (!name.endsWith('.md') || (!paths.contains(name) && removed.isEmpty)) {
-        continue;
-      }
+      if (!name.endsWith('.md')) continue;
       final text = await _git.run(['show', '$tree:$name']);
-      if (paths.contains(name) &&
-          name.startsWith('content/posts/') &&
-          (splitFrontmatter(text).meta['title'] ?? '').trim().isEmpty) {
-        throw SyncProblem('缺少文章标题：$name');
+      try {
+        checks.add(name, text);
+      } on FormatException catch (e) {
+        throw SyncProblem('$name：${e.message}');
       }
       if (RegExp(r'^<{7} |^>{7} ', multiLine: true).hasMatch(text)) {
         throw SyncProblem('仍有冲突标记：$name');
       }
-      for (final match in _imageRefs.allMatches(text)) {
-        final image = 'public${Uri.decodeFull(match[1]!)}';
-        if (!names.contains(image) &&
-            (paths.contains(name) || removed.contains(image))) {
-          throw SyncProblem('$name 引用的图片缺失：$image');
-        }
-      }
+    }
+    try {
+      checks.verify(names.toSet());
+    } on FormatException catch (e) {
+      throw SyncProblem(e.message);
     }
   }
 

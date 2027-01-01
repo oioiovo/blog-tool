@@ -45,6 +45,7 @@ class EditorView extends StatefulWidget {
 
 class EditorViewState extends State<EditorView> {
   late final TextEditingController _title;
+  // 保留旧版自动草稿的文件名槽位，保存时始终以磁盘路径为准。
   late final TextEditingController _slug;
   late final TextEditingController _date;
   late final TextEditingController _tags;
@@ -66,6 +67,16 @@ class EditorViewState extends State<EditorView> {
   ];
   late List<String> _saved;
   void _snapshot() => _saved = [for (final c in _fields) c.text];
+  void updateTitle(String title) {
+    _saved[_fields.indexOf(_title)] = title;
+    _title.text = title;
+  }
+
+  void updateCategory(String category) {
+    _saved[_fields.indexOf(_dir)] = category;
+    _dir.text = category;
+  }
+
   bool get dirty => _dirty;
   Timer? _timer;
   late final File? _draft;
@@ -93,7 +104,7 @@ class EditorViewState extends State<EditorView> {
     final values = _recover!;
     _recover = null;
     for (var i = 0; i < values.length; i++) {
-      _fields[i].text = values[i];
+      if (_fields[i] != _slug) _fields[i].text = values[i];
     }
     setState(() {});
   }
@@ -115,9 +126,7 @@ class EditorViewState extends State<EditorView> {
     );
     _summary = TextEditingController(text: doc?.summary ?? '');
     // 分类 dir 与文件实际位置解耦：初值取 frontmatter 的 dir，新建文章时沿用所在目录
-    _dir = TextEditingController(
-      text: doc?.meta['dir'] ?? (doc == null ? widget.newDir : ''),
-    );
+    _dir = TextEditingController(text: doc?.category ?? widget.newDir);
     _content = MarkdownController(text: doc?.content ?? '');
     _snapshot();
     final folder = widget.repo.drafts;
@@ -200,19 +209,15 @@ class EditorViewState extends State<EditorView> {
       }
 
       final titleText = _title.text.trim();
-      var slugText = _slug.text.trim().replaceAll('\\', '').replaceAll('/', '');
-      if (slugText.isEmpty) slugText = slugify(titleText);
-      if (slugText.isEmpty) {
-        slugText = 'post-${DateTime.now().millisecondsSinceEpoch ~/ 1000}';
-      }
+      final slugText = widget.doc?.fileSlug ?? widget.repo.newPostId();
 
       // 文件落在实际目录，frontmatter 的 dir 只表示分类，两者互不覆盖
-      final physicalDir = widget.doc?.dir ?? widget.newDir;
+      final physicalDir = widget.doc?.dir ?? '';
       final categoryText = _dir.text.trim().replaceAll('\\', '/');
       final doc = PostDoc(
         dir: physicalDir,
         fileSlug: slugText,
-        meta: Map<String, String>.of(widget.doc?.meta ?? <String, String>{}),
+        meta: Map<String, String>.of(widget.doc?.meta ?? {'slug': slugText}),
         content: _content.text,
       );
       doc.applyMeta(
@@ -548,6 +553,43 @@ class EditorViewState extends State<EditorView> {
     );
   }
 
+  late final String _postUrl = widget.repo.postUrl(widget.doc!.slug);
+
+  Widget _copyRow(String label, String value) {
+    return Row(
+      children: [
+        SizedBox(
+          width: 68,
+          child: Text(label, style: sans(size: 12, color: Tone.mutedFg)),
+        ),
+        Expanded(
+          child: Tooltip(
+            message: value,
+            child: Text(
+              value,
+              style: mono(size: 12),
+              maxLines: 1,
+              overflow: TextOverflow.ellipsis,
+            ),
+          ),
+        ),
+        IconButton(
+          tooltip: '复制$label',
+          icon: const Icon(Icons.copy_outlined, size: 16),
+          visualDensity: VisualDensity.compact,
+          onPressed: () async {
+            try {
+              await Clipboard.setData(ClipboardData(text: value));
+              if (mounted) widget.onToast('已复制$label');
+            } catch (_) {
+              if (mounted) widget.onToast('复制失败');
+            }
+          },
+        ),
+      ],
+    );
+  }
+
   Widget _metaPanel(bool narrow, bool short) {
     return Container(
       padding: EdgeInsets.fromLTRB(
@@ -606,13 +648,17 @@ class EditorViewState extends State<EditorView> {
             ],
           ),
           if (_expanded) ...[
+            if (widget.doc case final doc?) ...[
+              _copyRow('文章 ID', doc.slug),
+              _copyRow('访问链接', _postUrl),
+            ],
             LayoutBuilder(
               builder: (context, box) {
                 final columns = box.maxWidth < 330
                     ? 1
                     : box.maxWidth < 730
                     ? 2
-                    : 4;
+                    : 3;
                 final width = (box.maxWidth - 10 * (columns - 1)) / columns;
                 return Padding(
                   padding: const EdgeInsets.only(top: 8),
@@ -621,7 +667,6 @@ class EditorViewState extends State<EditorView> {
                     runSpacing: 14,
                     children: [
                       for (final pair in [
-                        ('slug（文件名）', _slug),
                         ('日期 YYYY-MM-DD', _date),
                         ('标签，逗号分隔', _tags),
                         ('分类 dir', _dir),

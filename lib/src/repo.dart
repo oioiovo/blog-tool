@@ -2,6 +2,7 @@ import 'package:flutter/foundation.dart' show listEquals;
 
 import 'dart:convert';
 import 'dart:io';
+import 'dart:math';
 
 import 'package:path/path.dart' as p;
 
@@ -43,56 +44,122 @@ class BlogRepo {
     return target;
   }
 
-  String dirPath(String rel) {
-    final base = p.normalize(postsPath);
-    final target = p.normalize(
-      p.joinAll([base, ...rel.split('/').where((s) => s.isNotEmpty)]),
-    );
-    if (!p.isWithin(base, target) && target != base) {
-      throw const FileSystemException('非法的目录路径');
-    }
-    return target;
+  File? get _categories => drafts == null
+      ? null
+      : File(p.join(drafts!.parent.path, 'categories.json'));
+  late final Set<String> _created = _loadCategories();
+  Set<String> _loadCategories() {
+    final file = _categories;
+    if (file == null || !file.existsSync()) return {};
+    return (jsonDecode(file.readAsStringSync()) as List).cast<String>().toSet();
   }
 
-  // ---------- 文章树 ----------
+  void _saveCategories() {
+    final file = _categories;
+    if (file == null) return;
+    file.parent.createSync(recursive: true);
+    File(
+      '${file.path}.tmp',
+    ).writeAsStringSync(jsonEncode(_created.toList()), flush: true);
+    File('${file.path}.tmp').renameSync(file.path);
+  }
 
   DirNode readTree() {
     final root = DirNode('', '');
-    _fill(root, postsPath);
+    final nodes = {'': root};
+    DirNode ensure(String path) {
+      var node = root;
+      for (final part in path.split('/').where((s) => s.isNotEmpty)) {
+        final key = node.path.isEmpty ? part : '${node.path}/$part';
+        node = nodes.putIfAbsent(key, () {
+          final child = DirNode(part, key);
+          node.dirs.add(child);
+          return child;
+        });
+      }
+      return node;
+    }
+
+    for (final path in _created) {
+      ensure(path);
+    }
+    void scan(Directory folder, String physical) {
+      if (!folder.existsSync()) return;
+      for (final entry in folder.listSync(followLinks: false)) {
+        final name = p.basename(entry.path);
+        if (name.startsWith('.')) continue;
+        if (entry is Directory) {
+          scan(entry, physical.isEmpty ? name : '$physical/$name');
+        } else if (entry is File && name.endsWith('.md')) {
+          final doc = readPost(physical, name.substring(0, name.length - 3));
+          ensure(doc.category).files.add(
+            PostBrief(
+              dir: physical,
+              fileSlug: doc.fileSlug,
+              title: doc.title,
+              slug: doc.slug,
+              date: doc.date,
+            ),
+          );
+        }
+      }
+    }
+
+    scan(Directory(postsPath), '');
+    for (final node in nodes.values) {
+      node.dirs.sort(
+        (a, b) => a.name.toLowerCase().compareTo(b.name.toLowerCase()),
+      );
+      node.files.sort((a, b) => b.date.compareTo(a.date));
+    }
     return root;
   }
 
-  void _fill(DirNode node, String absDir) {
-    final dir = Directory(absDir);
-    if (!dir.existsSync()) return;
-    for (final entity in dir.listSync(followLinks: false)) {
-      final name = p.basename(entity.path);
-      if (name.startsWith('.')) continue;
-      if (entity is Directory) {
-        final child = DirNode(
-          name,
-          node.path.isEmpty ? name : '${node.path}/$name',
-        );
-        _fill(child, entity.path);
-        node.dirs.add(child);
-      } else if (entity is File && name.toLowerCase().endsWith('.md')) {
-        final parsed = splitFrontmatter(_readText(entity.path));
-        final fileSlug = name.substring(0, name.length - 3);
-        final title = parsed.meta['title'];
-        node.files.add(
-          PostBrief(
-            dir: node.path,
-            fileSlug: fileSlug,
-            title: title == null || title.isEmpty ? fileSlug : title,
-            date: parsed.meta['date'] ?? '',
-          ),
-        );
-      }
+  String newPostId() {
+    const alphabet = 'abcdefghijklmnopqrstuvwxyz0123456789';
+    final random = Random.secure();
+    final used = {
+      for (final folder in readTree().allDirs)
+        for (final file in folder.files) ...[
+          file.fileSlug.toLowerCase(),
+          file.slug.toLowerCase(),
+        ],
+    };
+    while (true) {
+      final id = List.generate(
+        12,
+        (_) => alphabet[random.nextInt(alphabet.length)],
+      ).join();
+      if (!used.contains(id)) return id;
     }
-    node.dirs.sort(
-      (a, b) => a.name.toLowerCase().compareTo(b.name.toLowerCase()),
+  }
+
+  PostDoc importMarkdown(String source, String filename, String category) {
+    final parsed = splitFrontmatter(source);
+    final id = newPostId();
+    final doc = PostDoc(
+      dir: '',
+      fileSlug: id,
+      meta: {...parsed.meta, 'slug': id},
+      content: parsed.body,
     );
-    node.files.sort((a, b) => b.date.compareTo(a.date));
+    final title = parsed.meta['title']?.trim() ?? '';
+    doc.applyMeta(
+      title: title.isEmpty ? p.basenameWithoutExtension(filename) : title,
+      summary: doc.summary,
+      date: doc.date.isEmpty ? todayIso() : doc.date,
+      tags: doc.tags,
+      dir: parsed.meta['dir'] ?? category,
+    );
+    writePost(doc);
+    return doc;
+  }
+
+  String postUrl(String id) {
+    final site = readConfig('site');
+    final url = site is Map ? site['url']?.toString().trim() ?? '' : '';
+    final base = url.isEmpty ? '/blog' : url.replaceFirst(RegExp(r'/+$'), '');
+    return '$base/posts/${Uri.encodeComponent(id)}/';
   }
 
   PostDoc readPost(String dir, String fileSlug) {
@@ -127,54 +194,74 @@ class BlogRepo {
     if (file.existsSync()) file.deleteSync();
   }
 
-  /// 移动文章到另一个目录：只改文件位置，不动 frontmatter 的逻辑分类
+  // 只改分类行，避免重新序列化其他元数据与正文。
   void movePost(String dir, String fileSlug, String targetDir) {
-    final doc = readPost(dir, fileSlug);
-    doc.dir = targetDir;
-    writePost(doc, oldDir: dir, oldSlug: fileSlug);
+    final field = 'dir: ${categoryValue(targetDir)}';
+    final file = File(postFile(dir, fileSlug));
+    final raw = file.readAsStringSync();
+    final nl = raw.contains('\r\n') ? '\r\n' : '\n';
+    final start = RegExp(r'^\s*---(?=\r?\n)').firstMatch(raw);
+    final end = start == null
+        ? -1
+        : raw.indexOf(RegExp(r'\r?\n---'), start.end);
+    if (end < 0) {
+      file.writeAsStringSync('---$nl$field$nl---$nl$nl$raw');
+      return;
+    }
+    final head = raw.substring(0, end);
+    final key = RegExp(r'^dir[ \t]*:[^\r\n]*', multiLine: true);
+    final updated = key.hasMatch(head)
+        ? head.replaceFirst(key, field)
+        : '$head$nl$field';
+    file.writeAsStringSync(updated + raw.substring(end));
   }
 
-  void createDir(String rel) {
-    if (rel.trim().isEmpty) throw const FileSystemException('目录名不能为空');
-    Directory(dirPath(rel)).createSync(recursive: true);
-  }
-
-  void renameDir(String oldRel, String newRel) {
-    final from = Directory(dirPath(oldRel));
-    if (!from.existsSync()) throw const FileSystemException('目录不存在');
-    final to = dirPath(newRel);
-    Directory(to).parent.createSync(recursive: true);
-    from.renameSync(to);
-    _rewriteDirField(Directory(to), oldRel, newRel);
-  }
-
-  /// 目录改名后，仅更新 dir 字段原本就等于旧路径的文章，
-  /// 避免把「逻辑分类」误改成物理路径。
-  void _rewriteDirField(Directory dir, String oldRel, String newRel) {
-    for (final entity in dir.listSync(recursive: true, followLinks: false)) {
-      if (entity is! File || !entity.path.toLowerCase().endsWith('.md')) {
-        continue;
-      }
-      final parsed = splitFrontmatter(_readText(entity.path));
-      final current = parsed.meta['dir'];
-      if (current == null) continue;
-      final suffix = p
-          .relative(p.dirname(entity.path), from: dir.path)
-          .replaceAll('\\', '/');
-      final oldPath = (suffix.isEmpty || suffix == '.')
-          ? oldRel
-          : '$oldRel/$suffix';
-      if (current != oldPath) continue;
-      parsed.meta['dir'] = (suffix.isEmpty || suffix == '.')
-          ? newRel
-          : '$newRel/$suffix';
-      entity.writeAsStringSync(buildFrontmatter(parsed.meta, parsed.body));
+  void _checkNew(String path, DirNode tree) {
+    categoryValue(path);
+    if (path.isEmpty || tree.allDirs.any((d) => d.path == path)) {
+      throw const FileSystemException('目录名为空或已存在');
     }
   }
 
+  void createDir(String rel) {
+    _checkNew(rel, readTree());
+    _created.add(rel);
+    _saveCategories();
+  }
+
+  DirNode _subtree(DirNode tree, String path) {
+    if (path.isEmpty) throw const FileSystemException('不能操作根目录');
+    return tree.allDirs.firstWhere(
+      (d) => d.path == path,
+      orElse: () => throw const FileSystemException('目录不存在'),
+    );
+  }
+
+  void renameDir(String oldRel, String newRel) {
+    final tree = readTree();
+    final source = _subtree(tree, oldRel);
+    _checkNew(newRel, tree);
+    if (newRel.startsWith('$oldRel/')) {
+      throw const FileSystemException('不能移动到子目录');
+    }
+    for (final node in source.allDirs) {
+      final target = newRel + node.path.substring(oldRel.length);
+      for (final post in node.files) {
+        movePost(post.dir, post.fileSlug, target);
+      }
+      if (_created.remove(node.path)) _created.add(target);
+    }
+    _saveCategories();
+  }
+
   void deleteDir(String rel) {
-    final dir = Directory(dirPath(rel));
-    if (dir.existsSync()) dir.deleteSync(recursive: true);
+    for (final node in _subtree(readTree(), rel).allDirs) {
+      for (final post in node.files) {
+        deletePost(post.dir, post.fileSlug);
+      }
+      _created.remove(node.path);
+    }
+    _saveCategories();
   }
 
   // ---------- 图片 ----------

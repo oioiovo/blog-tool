@@ -5,14 +5,17 @@ import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 
 import 'doc.dart';
+import 'directory_picker.dart';
+import 'new_post_dialog.dart';
 import 'editor_view.dart';
 import 'repo.dart';
 import 'ui.dart';
 
 class _DragData {
-  _DragData.post(this.dir, this.slug) : isDir = false, path = '';
+  _DragData.post(this.dir, this.slug, this.category) : isDir = false, path = '';
 
-  _DragData.dir(this.path) : isDir = true, dir = '', slug = '';
+  final String category;
+  _DragData.dir(this.path) : category = "", isDir = true, dir = '', slug = '';
 
   final bool isDir;
   final String dir;
@@ -133,38 +136,37 @@ class PostsViewState extends State<PostsView> {
   // ---------- 文章/目录操作 ----------
 
   Future<void> _createPost(String dir) async {
-    final name = await promptText(context, title: '新建文章', hint: '文件名，可留空自动生成');
-    if (!mounted || name == null) return;
-    final raw = name.trim();
-    final slug = raw.isEmpty
-        ? 'post-${DateTime.now().millisecondsSinceEpoch ~/ 1000}'
-        : slugify(raw).isEmpty
-        ? raw
-        : slugify(raw);
+    final result = await showDialog<NewPost>(
+      context: context,
+      builder: (_) =>
+          NewPostDialog(tree: widget.repo.readTree(), initialDir: dir),
+    );
+    if (!mounted || result == null) return;
     try {
+      final slug = widget.repo.newPostId();
       final doc = PostDoc(
-        dir: dir,
+        dir: '',
         fileSlug: slug,
-        meta: <String, String>{},
+        meta: {'slug': slug},
         content: '',
       );
       doc.applyMeta(
-        title: slug,
+        title: result.title,
         summary: '',
         date: todayIso(),
         tags: const [],
-        dir: dir,
+        dir: result.category,
       );
       widget.repo.writePost(doc);
-      _expanded.add(dir);
+      _expandPath(result.category);
       setState(() {
         _drawerOpen = false;
-        _doc = widget.repo.readPost(dir, slug);
+        _doc = doc;
         _readme = false;
       });
       _refresh();
       widget.onChanged();
-      widget.onToast('已创建 $slug.md');
+      widget.onToast('已创建《${result.title}》');
     } catch (e) {
       widget.onToast('创建失败：$e');
     }
@@ -188,12 +190,50 @@ class PostsViewState extends State<PostsView> {
       final parentPath = rel.contains('/')
           ? rel.substring(0, rel.lastIndexOf('/'))
           : '';
-      if (parentPath.isNotEmpty) _expanded.add(parentPath);
+      if (parentPath.isNotEmpty) _expandPath(parentPath);
       _refresh();
       widget.onToast('目录已创建');
     } catch (e) {
       widget.onToast('创建失败：$e');
     }
+  }
+
+  void _expandPath(String path) {
+    while (path.isNotEmpty) {
+      _expanded.add(path);
+      final split = path.lastIndexOf('/');
+      if (split < 0) break;
+      path = path.substring(0, split);
+    }
+  }
+
+  void _changeCategory(String category) {
+    _doc!.meta['dir'] = category;
+    _editorKey.currentState?.updateCategory(category);
+  }
+
+  void _relocate(String dir, String slug, String target) {
+    widget.repo.movePost(dir, slug, target);
+    if (!_readme && _doc?.dir == dir && _doc?.fileSlug == slug) {
+      _changeCategory(target);
+    }
+    _expandPath(target);
+  }
+
+  bool _inside(String category, String path) =>
+      category == path || category.startsWith('$path/');
+
+  void _relocateDirectory(String from, String to) {
+    widget.repo.renameDir(from, to);
+    final active = _doc?.category;
+    if (!_readme && active != null && _inside(active, from)) {
+      _changeCategory(to + active.substring(from.length));
+    }
+    for (final path in _expanded.where((s) => _inside(s, from)).toList()) {
+      _expanded.remove(path);
+      _expanded.add(to + path.substring(from.length));
+    }
+    _expandPath(to);
   }
 
   Future<void> _renameDir(String oldPath) async {
@@ -205,7 +245,7 @@ class PostsViewState extends State<PostsView> {
         .replaceAll(RegExp(r'^/+|/+$'), '');
     if (newPath.isEmpty || newPath == oldPath) return;
     try {
-      widget.repo.renameDir(oldPath, newPath);
+      _relocateDirectory(oldPath, newPath);
       _refresh();
       widget.onChanged();
       widget.onToast('目录已重命名为 $newPath');
@@ -215,10 +255,16 @@ class PostsViewState extends State<PostsView> {
   }
 
   Future<void> _deleteDir(String path) async {
-    final ok = await confirmDialog(context, '删除目录 "$path" 及其所有文章？');
+    final count = _tree.allDirs.firstWhere((d) => d.path == path).count;
+    final ok = await confirmDialog(
+      context,
+      '删除目录 "$path" 及其子目录中的全部 $count 篇文章？文件也将被删除。',
+    );
     if (!mounted || !ok) return;
     try {
       widget.repo.deleteDir(path);
+      if (!_readme && _inside(_doc?.category ?? '', path)) _doc = null;
+      _expanded.removeWhere((s) => _inside(s, path));
       _refresh();
       widget.onChanged();
       widget.onToast('目录已删除');
@@ -228,52 +274,44 @@ class PostsViewState extends State<PostsView> {
   }
 
   Future<void> _renamePost(String dir, String slug) async {
-    final input = await promptText(
-      context,
-      title: '重命名文章',
-      initial: slug,
-      hint: '新的文件名（不含 .md）',
-    );
-    if (!mounted || input == null) return;
-    final newSlug = input.trim().replaceAll(
-      RegExp(r'\.md$', caseSensitive: false),
-      '',
-    );
-    if (newSlug.isEmpty || newSlug == slug) return;
     try {
       final doc = widget.repo.readPost(dir, slug);
-      doc.fileSlug = newSlug;
-      widget.repo.writePost(doc, oldDir: dir, oldSlug: slug);
-      if (_doc != null && _doc!.fileSlug == slug && _doc!.dir == dir) {
-        setState(() => _doc = widget.repo.readPost(dir, newSlug));
+      final input = await promptText(
+        context,
+        title: '重命名文章',
+        initial: doc.title,
+        hint: '文章标题',
+      );
+      if (!mounted || input == null) return;
+      final title = input.trim();
+      if (title.isEmpty || title == doc.title) return;
+      final current = widget.repo.readPost(dir, slug);
+      current.meta['title'] = title;
+      widget.repo.writePost(current, oldDir: dir, oldSlug: slug);
+      if (!_readme && _doc?.fileSlug == slug && _doc?.dir == dir) {
+        _doc = current;
+        _editorKey.currentState?.updateTitle(title);
       }
       _refresh();
       widget.onChanged();
-      widget.onToast('已重命名为 $newSlug.md');
+      widget.onToast('已重命名为《$title》');
     } catch (e) {
       widget.onToast('重命名失败：$e');
     }
   }
 
   Future<void> _movePost(String dir, String slug) async {
-    final input = await promptText(
+    final current = widget.repo.readPost(dir, slug).category;
+    final target = await pickDirectory(
       context,
-      title: '移动到目录',
-      initial: dir,
-      hint: '留空表示根目录',
+      _tree,
+      current: current,
+      moving: true,
     );
-    if (!mounted || input == null) return;
-    final target = input
-        .trim()
-        .replaceAll('\\', '/')
-        .replaceAll(RegExp(r'^/+|/+$'), '');
-    if (target == dir) return;
+    if (!mounted || target == null) return;
+
     try {
-      widget.repo.movePost(dir, slug, target);
-      if (_doc != null && _doc!.fileSlug == slug && _doc!.dir == dir) {
-        setState(() => _doc = widget.repo.readPost(target, slug));
-      }
-      _expanded.add(target);
+      _relocate(dir, slug, target);
       _refresh();
       widget.onChanged();
       widget.onToast('已移动到 ${target.isEmpty ? '根目录' : target}');
@@ -296,32 +334,8 @@ class PostsViewState extends State<PostsView> {
           await file.readAsBytes(),
           allowMalformed: true,
         );
-        final parsed = splitFrontmatter(text);
-        final base = file.name.replaceAll(
-          RegExp(r'\.(md|markdown)$', caseSensitive: false),
-          '',
-        );
-        final slug = slugify(base).isEmpty
-            ? 'post-${DateTime.now().millisecondsSinceEpoch ~/ 1000}'
-            : slugify(base);
-        final doc = PostDoc(
-          dir: dir,
-          fileSlug: slug,
-          meta: parsed.meta,
-          content: parsed.body.trimLeft(),
-        );
-        final importedDir = doc.meta['dir'];
-        doc.applyMeta(
-          title: (doc.meta['title'] ?? '').isEmpty ? slug : doc.meta['title']!,
-          summary: doc.meta['summary'] ?? '',
-          date: (doc.meta['date'] ?? '').isEmpty
-              ? todayIso()
-              : doc.meta['date']!,
-          tags: parseTags(doc.meta['tags']),
-          // 导入时保留文件自带的分类，没有才回落到所在目录
-          dir: importedDir == null || importedDir.isEmpty ? dir : importedDir,
-        );
-        widget.repo.writePost(doc);
+        final doc = widget.repo.importMarkdown(text, file.name, dir);
+        _expandPath(doc.category);
         count++;
       } catch (_) {
         // 单个文件失败不影响其余导入
@@ -329,7 +343,11 @@ class PostsViewState extends State<PostsView> {
     }
     _refresh();
     widget.onChanged();
-    widget.onToast('已导入 $count 篇文章');
+    widget.onToast(
+      count == files.length
+          ? '已导入 $count 篇文章'
+          : '已导入 $count 篇，${files.length - count} 篇导入失败',
+    );
   }
 
   // ---------- 拖拽 ----------
@@ -343,7 +361,7 @@ class PostsViewState extends State<PostsView> {
           : '';
       return parent != targetDir;
     }
-    return data.dir != targetDir;
+    return data.category != targetDir;
   }
 
   void _handleDrop(_DragData data, String targetDir) {
@@ -352,15 +370,10 @@ class PostsViewState extends State<PostsView> {
         final leaf = data.path.split('/').last;
         final newPath = targetDir.isEmpty ? leaf : '$targetDir/$leaf';
         if (newPath == data.path) return;
-        widget.repo.renameDir(data.path, newPath);
+        _relocateDirectory(data.path, newPath);
         widget.onToast('已移动到 $newPath');
       } else {
-        widget.repo.movePost(data.dir, data.slug, targetDir);
-        if (_doc != null &&
-            _doc!.fileSlug == data.slug &&
-            _doc!.dir == data.dir) {
-          setState(() => _doc = widget.repo.readPost(targetDir, data.slug));
-        }
+        _relocate(data.dir, data.slug, targetDir);
         widget.onToast('已移动到 ${targetDir.isEmpty ? '根目录' : targetDir}');
       }
       _expanded.add(targetDir);
@@ -374,6 +387,8 @@ class PostsViewState extends State<PostsView> {
   // ---------- 右键菜单 ----------
 
   Future<void> _showMenu(Offset position, _Ctx ctx) async {
+    // 行和背景共享右键手势，松开后仅由胜出的目标打开菜单。
+    if (ModalRoute.of(context)?.isCurrent == false) return;
     final overlay =
         Overlay.of(context).context.findRenderObject() as RenderBox?;
     if (overlay == null) return;
@@ -715,7 +730,7 @@ class PostsViewState extends State<PostsView> {
       builder: (context, candidate, rejected) {
         return GestureDetector(
           behavior: HitTestBehavior.translucent,
-          onSecondaryTapDown: (details) =>
+          onSecondaryTapUp: (details) =>
               _showMenu(details.globalPosition, _Ctx(_CtxKind.dir, '', '')),
           child: Container(
             color: candidate.isEmpty
@@ -747,7 +762,7 @@ class PostsViewState extends State<PostsView> {
     }
     for (final file in node.files) {
       if ('${file.title} ${file.fileSlug}.md'.toLowerCase().contains(_query)) {
-        widgets.add(_fileRow(file, depth));
+        widgets.add(_fileRow(file, depth, node.path));
       }
     }
     return widgets;
@@ -763,7 +778,7 @@ class PostsViewState extends State<PostsView> {
           _expanded.add(dir.path);
         }
       }),
-      onSecondaryTapDown: (details) =>
+      onSecondaryTapUp: (details) =>
           _showMenu(details.globalPosition, _Ctx(_CtxKind.dir, dir.path, '')),
       child: Row(
         children: [
@@ -783,6 +798,7 @@ class PostsViewState extends State<PostsView> {
               maxLines: 1,
             ),
           ),
+          Text('${dir.count}', style: mono(size: 11, color: Tone.mutedFg)),
         ],
       ),
     );
@@ -806,7 +822,7 @@ class PostsViewState extends State<PostsView> {
     );
   }
 
-  Widget _fileRow(PostBrief file, int depth) {
+  Widget _fileRow(PostBrief file, int depth, String category) {
     final active =
         _doc != null &&
         !_readme &&
@@ -816,7 +832,7 @@ class PostsViewState extends State<PostsView> {
       depth: depth,
       active: active,
       onTap: () => _openPost(file),
-      onSecondaryTapDown: (details) => _showMenu(
+      onSecondaryTapUp: (details) => _showMenu(
         details.globalPosition,
         _Ctx(_CtxKind.file, file.dir, file.fileSlug),
       ),
@@ -830,7 +846,7 @@ class PostsViewState extends State<PostsView> {
           const SizedBox(width: 5),
           Expanded(
             child: Text(
-              '${file.fileSlug}.md',
+              file.title,
               style: sans(size: 13, color: active ? Tone.primary : Tone.fg),
               overflow: TextOverflow.ellipsis,
               maxLines: 1,
@@ -844,10 +860,14 @@ class PostsViewState extends State<PostsView> {
       onWillAcceptWithDetails: (details) => false,
       builder: (context, candidate, rejected) {
         return Draggable<_DragData>(
-          data: _DragData.post(file.dir, file.fileSlug),
-          feedback: _dragFeedback('${file.fileSlug}.md'),
+          data: _DragData.post(file.dir, file.fileSlug, category),
+          feedback: _dragFeedback(file.title),
           childWhenDragging: Opacity(opacity: 0.35, child: row),
-          child: row,
+          child: Tooltip(
+            message: '${file.fileSlug}.md',
+            waitDuration: const Duration(milliseconds: 350),
+            child: row,
+          ),
         );
       },
     );
@@ -1011,6 +1031,7 @@ class PostsViewState extends State<PostsView> {
         repo: widget.repo,
         doc: doc,
         onSaved: (saved) {
+          _expandPath(saved.category);
           setState(() => _doc = saved);
           _refresh();
           widget.onChanged();
