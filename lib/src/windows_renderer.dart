@@ -3,14 +3,12 @@ import 'dart:convert';
 import 'dart:io';
 import 'dart:typed_data';
 
-/// Serializes WebView2 snapshots. Idle helpers exit on EOF or after one minute.
+/// Serialize jobs to bound WebView memory. Each child reads one complete request
+/// through EOF, so a blocked Windows pipe cannot stall later diagrams.
 class WindowsRenderer {
   WindowsRenderer(this.executable);
   final String executable;
-  Process? _worker;
-  StreamIterator<String>? _lines;
   Future<void> _queue = Future.value();
-  Timer? _idle;
 
   Future<Uint8List> render(
     String source, {
@@ -23,51 +21,35 @@ class WindowsRenderer {
   }
 
   Future<Uint8List> _request(String source, bool svg, bool dark) async {
-    _idle?.cancel();
-    if (_worker == null) {
-      final process = await Process.start(executable, const []);
-      _worker = process;
-      if (Platform.environment["BLOG_PREVIEW_DIAGNOSTICS"] == "1") {
-        process.stderr.transform(utf8.decoder).listen(stderr.write);
-      } else {
-        unawaited(process.stderr.drain<void>());
-      }
-      _lines = StreamIterator(
-        process.stdout.transform(utf8.decoder).transform(const LineSplitter()),
-      );
-    }
-    final worker = _worker!;
-    final lines = _lines!;
-    Map<String, dynamic> response;
+    final process = await Process.start(executable, const []);
+    final timer = Timer(const Duration(seconds: 30), () => process.kill());
     try {
-      worker.stdin.add(
-        utf8.encode(
-          '${jsonEncode({'source': source, 'svg': svg, 'dark': dark})}\n',
-        ),
+      final output = process.stdout.transform(utf8.decoder).join();
+      final errors = process.stderr
+          .transform(const Utf8Decoder(allowMalformed: true))
+          .join();
+      process.stdin.writeln(
+        jsonEncode({'source': source, 'svg': svg, 'dark': dark}),
       );
-      if (!await lines.moveNext().timeout(const Duration(seconds: 30))) {
+      await process.stdin.close();
+      final status = await process.exitCode;
+      final reply = await output;
+      final diagnostics = await errors;
+      if (diagnostics.isNotEmpty &&
+          Platform.environment['BLOG_PREVIEW_DIAGNOSTICS'] == '1') {
+        stderr.write(diagnostics);
+      }
+      if (!timer.isActive) throw TimeoutException('图表渲染超时');
+      if (status != 0 || reply.trim().isEmpty) {
         throw const FormatException('预览进程已退出，请检查 WebView2 运行时。');
       }
-      response = jsonDecode(lines.current) as Map<String, dynamic>;
-    } catch (_) {
-      close();
-      worker.kill();
-      rethrow;
+      final response = jsonDecode(reply) as Map<String, dynamic>;
+      if (response['error'] != null) {
+        throw FormatException(response['error'] as String);
+      }
+      return base64Decode(response['data'] as String);
+    } finally {
+      timer.cancel();
     }
-    _idle = Timer(const Duration(minutes: 1), close);
-    if (response['error'] != null) {
-      throw FormatException(response['error'] as String);
-    }
-    return base64Decode(response['data'] as String);
-  }
-
-  void close() {
-    _idle?.cancel();
-    final process = _worker;
-    if (process == null) return;
-    _worker = null;
-    unawaited(process.stdin.close().catchError((Object _) {}));
-    unawaited(_lines!.cancel());
-    _lines = null;
   }
 }

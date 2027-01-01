@@ -53,6 +53,13 @@ jobs:
           channel: stable
           cache: true
 
+      - name: Verify Dart to WebView2 transport
+        if: runner.os == 'Windows'
+        shell: pwsh
+        env:
+          BLOG_PREVIEW_DIAGNOSTICS: '1'
+        run: dart windows/preview/check.dart "$env:RUNNER_TEMP/preview-probe/app/preview/BlogPreview.exe"
+
       - name: Install locked dependencies
         shell: bash
         run: |
