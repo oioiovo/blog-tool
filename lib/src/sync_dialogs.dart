@@ -29,65 +29,72 @@ Future<Resolution?> resolveConflict(BuildContext context, Conflict file) async {
         ),
       );
       return AlertDialog(
-        title: Text('合并冲突 · ${file.path}'),
-        content: SizedBox(
-          width: 850,
-          height: 510,
-          child: Column(
-            children: [
-              if (file.binary)
-                const Text('图片内容不同，下方为文件版本 ID。保留两份时，仅自动更新完全来自远端的文章引用。'),
-              Expanded(
-                child: Row(
-                  children: [
-                    side('本地版本', file.local, Choice.local),
-                    const VerticalDivider(width: 28),
-                    side('远端版本', file.remote, Choice.remote),
-                  ],
-                ),
-              ),
-              if (file.base != null)
-                TextButton(
-                  onPressed: () => showDialog<void>(
-                    context: context,
-                    builder: (ctx) => AlertDialog(
-                      title: const Text('共同版本'),
-                      content: SingleChildScrollView(
-                        child: SelectableText(file.base!),
-                      ),
-                      actions: [
-                        TextButton(
-                          onPressed: () => Navigator.pop(ctx),
-                          child: const Text('关闭'),
-                        ),
-                      ],
-                    ),
-                  ),
-                  child: const Text('查看共同版本'),
-                ),
-              if (!file.binary) ...[
-                if (file.path.endsWith('.md') &&
-                    file.local != null &&
-                    file.remote != null)
-                  TextButton(
-                    onPressed: () => text.text =
-                        '${file.local}\n\n${file.remote!.replaceFirst(RegExp(r"^---\r?\n[\s\S]*?\r?\n---\r?\n"), "")}',
-                    child: const Text('保留双方正文，使用本地属性'),
-                  ),
+        insetPadding: const EdgeInsets.all(12),
+        title: Text(
+          '合并冲突 · ${file.path}',
+          maxLines: 2,
+          overflow: TextOverflow.ellipsis,
+        ),
+        content: SingleChildScrollView(
+          child: SizedBox(
+            width: 850,
+            height: 510,
+            child: Column(
+              children: [
+                if (file.binary)
+                  const Text('图片内容不同，下方为文件版本 ID。保留两份时，仅自动更新完全来自远端的文章引用。'),
                 Expanded(
-                  child: TextField(
-                    controller: text,
-                    expands: true,
-                    minLines: null,
-                    maxLines: null,
-                    decoration: const InputDecoration(
-                      labelText: '合并结果（可编辑）',
-                      alignLabelWithHint: true,
-                    ),
+                  child: Row(
+                    children: [
+                      side('本地版本', file.local, Choice.local),
+                      const VerticalDivider(width: 28),
+                      side('远端版本', file.remote, Choice.remote),
+                    ],
                   ),
                 ),
+                if (file.base != null)
+                  TextButton(
+                    onPressed: () => showDialog<void>(
+                      context: context,
+                      builder: (ctx) => AlertDialog(
+                        title: const Text('共同版本'),
+                        content: SingleChildScrollView(
+                          child: SelectableText(file.base!),
+                        ),
+                        actions: [
+                          TextButton(
+                            onPressed: () => Navigator.pop(ctx),
+                            child: const Text('关闭'),
+                          ),
+                        ],
+                      ),
+                    ),
+                    child: const Text('查看共同版本'),
+                  ),
+                if (!file.binary) ...[
+                  if (file.path.endsWith('.md') &&
+                      file.local != null &&
+                      file.remote != null)
+                    TextButton(
+                      onPressed: () => text.text =
+                          '${file.local}\n\n${file.remote!.replaceFirst(RegExp(r"^---\r?\n[\s\S]*?\r?\n---\r?\n"), "")}',
+                      child: const Text('保留双方正文，使用本地属性'),
+                    ),
+                  Expanded(
+                    child: TextField(
+                      controller: text,
+                      expands: true,
+                      minLines: null,
+                      maxLines: null,
+                      decoration: const InputDecoration(
+                        labelText: '合并结果（可编辑）',
+                        alignLabelWithHint: true,
+                      ),
+                    ),
+                  ),
+                ],
               ],
-            ],
+            ),
           ),
         ),
         actions: [
@@ -130,15 +137,16 @@ Future<Set<String>?> chooseFiles(BuildContext context, Workspace ws) async {
     builder: (context) => StatefulBuilder(
       builder: (context, set) {
         return AlertDialog(
+          insetPadding: const EdgeInsets.all(12),
           title: const Text('发布到 main'),
           content: SizedBox(
             width: 600,
             height: 410,
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
+            child: ListView(
               children: [
                 const Text('推送会触发 GitHub Pages 部署。未选文件继续保留在工作分支。'),
-                Row(
+                Wrap(
+                  crossAxisAlignment: WrapCrossAlignment.center,
                   children: [
                     TextButton(
                       onPressed: () => set(() => selected.addAll(ws.changes)),
@@ -151,26 +159,20 @@ Future<Set<String>?> chooseFiles(BuildContext context, Workspace ws) async {
                     Text('已选 ${selected.length} 项'),
                   ],
                 ),
-                Expanded(
-                  child: ListView(
-                    children: [
-                      for (final name in ws.changes)
-                        CheckboxListTile(
-                          dense: true,
-                          value: selected.contains(name),
-                          title: Text(name),
-                          subtitle: Text(ws.describe(name)),
-                          onChanged: (v) => set(() {
-                            if (v == true) {
-                              selected.addAll(dependencies[name]!);
-                            } else {
-                              selected.removeAll(dependencies[name]!);
-                            }
-                          }),
-                        ),
-                    ],
+                for (final name in ws.changes)
+                  CheckboxListTile(
+                    dense: true,
+                    value: selected.contains(name),
+                    title: Text(name),
+                    subtitle: Text(ws.describe(name)),
+                    onChanged: (v) => set(() {
+                      if (v == true) {
+                        selected.addAll(dependencies[name]!);
+                      } else {
+                        selected.removeAll(dependencies[name]!);
+                      }
+                    }),
                   ),
-                ),
               ],
             ),
           ),

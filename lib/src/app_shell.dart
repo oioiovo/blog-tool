@@ -1,3 +1,4 @@
+import 'adaptive_header.dart';
 import 'github_account.dart';
 import 'workspace.dart';
 import 'sync_dialogs.dart';
@@ -238,14 +239,19 @@ class _AppShellState extends State<AppShell> {
     return Scaffold(
       body: Column(
         children: [
-          SingleChildScrollView(
-            scrollDirection: Axis.horizontal,
-            child: SizedBox(
-              width: MediaQuery.sizeOf(
-                context,
-              ).width.clamp(1120.0, double.infinity),
-              child: _header(),
-            ),
+          AdaptiveHeader(
+            root: widget.repo.root,
+            tab: _tab,
+            onTab: (index) => setState(() => _tab = index),
+            busy: _busy,
+            status: _ws?.status,
+            changed: _ws?.changes.length ?? 0,
+            accountLabel: widget.account == null
+                ? null
+                : widget.account!.token == null
+                ? '连接 GitHub'
+                : 'GitHub 已连接',
+            onAction: _handleAction,
           ),
           if (_error != null && _ws != null)
             Container(
@@ -279,144 +285,20 @@ class _AppShellState extends State<AppShell> {
     );
   }
 
-  int get _changed => _ws?.changes.length ?? 0;
-
-  Widget _header() {
-    return Container(
-      padding: const EdgeInsets.symmetric(horizontal: 20, vertical: 12),
-      decoration: const BoxDecoration(
-        color: Tone.card,
-        border: Border(bottom: BorderSide(color: Tone.border)),
-      ),
-      child: Row(
-        children: [
-          Tooltip(
-            message: widget.repo.root,
-            waitDuration: const Duration(milliseconds: 300),
-            child: Row(
-              children: [
-                Image.asset('assets/icon.png', width: 34, height: 34),
-                const SizedBox(width: 10),
-                Text('个人博客', style: sans(size: 17, weight: FontWeight.w600)),
-              ],
-            ),
-          ),
-          const SizedBox(width: 36),
-          _tabButton('文章', 0),
-          const SizedBox(width: 4),
-          _tabButton('站点配置', 1),
-          const Spacer(),
-          if (widget.account != null) ...[
-            TextButton.icon(
-              onPressed: _busy ? null : () => _account(manage: true),
-              icon: Icon(
-                widget.account!.token == null
-                    ? Icons.person_outline
-                    : Icons.verified_user_outlined,
-                size: 17,
-              ),
-              label: Text(
-                widget.account!.token == null ? '连接 GitHub' : 'GitHub 已连接',
-              ),
-            ),
-            const SizedBox(width: 10),
-          ],
-          if (_ws != null) ...[
-            Text(
-              _busy ? '处理中…' : _ws!.status,
-              style: sans(size: 12, color: Tone.mutedFg),
-            ),
-            IconButton(
-              tooltip: '同步远端',
-              onPressed: _busy ? null : () => _run((ws) => ws.sync(_resolve)),
-              icon: const Icon(Icons.sync, size: 20),
-            ),
-            PopupMenuButton<String>(
-              enabled: !_busy,
-              position: PopupMenuPosition.under,
-              tooltip: '草稿与版本',
-              onSelected: (value) {
-                if (value == 'save') _run(_drafts);
-                if (value == 'get') {
-                  _run((ws) => ws.sync(_resolve, includeDrafts: true));
-                }
-                if (value == 'history') _run(_history);
-              },
-              itemBuilder: (_) => const [
-                PopupMenuItem(value: 'get', child: Text('拉取远端草稿')),
-                PopupMenuItem(value: 'save', child: Text('上传并同步草稿')),
-                PopupMenuItem(value: 'history', child: Text('本地版本与恢复')),
-              ],
-              child: const Padding(
-                padding: EdgeInsets.all(10),
-                child: Row(
-                  children: [
-                    Icon(Icons.cloud_outlined, size: 18),
-                    SizedBox(width: 6),
-                    Text('草稿与版本'),
-                    Icon(Icons.expand_more, size: 16),
-                  ],
-                ),
-              ),
-            ),
-            const SizedBox(width: 10),
-          ],
-          Text(
-            _changed > 0 ? '$_changed 个文件待发布' : '无待发布文件',
-            style: sans(
-              size: 13,
-              color: _changed > 0 ? const Color(0xFF855400) : Tone.mutedFg,
-            ),
-          ),
-          const SizedBox(width: 14),
-          FilledButton.icon(
-            icon: const Icon(Icons.cloud_upload_outlined, size: 18),
-            onPressed: _busy || _ws == null ? null : () => _run(_publish),
-            style: FilledButton.styleFrom(
-              backgroundColor: _changed > 0 ? Tone.primary : Tone.mutedFg,
-              shape: RoundedRectangleBorder(
-                borderRadius: BorderRadius.circular(6),
-              ),
-              padding: const EdgeInsets.symmetric(horizontal: 20, vertical: 16),
-              minimumSize: Size.zero,
-            ),
-            label: Text('发布', style: sans(size: 13, color: Colors.white)),
-          ),
-        ],
-      ),
-    );
-  }
-
-  Widget _tabButton(String label, int index) {
-    final active = _tab == index;
-    return InkWell(
-      onTap: () => setState(() => _tab = index),
-      borderRadius: BorderRadius.circular(6),
-      child: Container(
-        padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
-        decoration: BoxDecoration(
-          color: active ? Tone.selected : Colors.transparent,
-          borderRadius: BorderRadius.circular(6),
-        ),
-        child: Row(
-          children: [
-            Icon(
-              index == 0 ? Icons.article_outlined : Icons.tune,
-              size: 18,
-              color: active ? Tone.primary : Tone.mutedFg,
-            ),
-            const SizedBox(width: 8),
-            Text(
-              label,
-              style: sans(
-                size: 14,
-                color: active ? Tone.primary : Tone.fg,
-                weight: FontWeight.w600,
-              ),
-            ),
-          ],
-        ),
-      ),
-    );
+  void _handleAction(HeaderAction action) {
+    switch (action) {
+      case HeaderAction.account:
+        _account(manage: true);
+      case HeaderAction.sync:
+        _run((ws) => ws.sync(_resolve));
+      case HeaderAction.pull:
+        _run((ws) => ws.sync(_resolve, includeDrafts: true));
+      case HeaderAction.upload:
+        _run(_drafts);
+      case HeaderAction.history:
+        _run(_history);
+      case HeaderAction.publish:
+        _run(_publish);
+    }
   }
 }

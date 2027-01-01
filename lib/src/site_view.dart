@@ -285,53 +285,81 @@ class SiteViewState extends State<SiteView> {
     return LayoutBuilder(
       builder: (context, box) {
         final compact = box.maxWidth < 960;
+        final narrow = box.maxWidth < 720;
         return Row(
           children: [
-            Ink(
-              width: compact ? 172 : 272,
-              decoration: const BoxDecoration(
-                color: Tone.bg,
-                border: Border(right: BorderSide(color: Tone.border)),
-              ),
-              child: ListView(
-                padding: const EdgeInsets.all(14),
-                children: [
-                  for (var i = 0; i < _pages.length; i++)
-                    ListTile(
-                      shape: RoundedRectangleBorder(
-                        borderRadius: BorderRadius.circular(8),
-                      ),
-                      selected: _page == i,
-                      selectedTileColor: Tone.selected,
-                      leading: Icon(_icons[i], size: 19),
-                      title: Text(
-                        _pages[i],
-                        style: sans(
-                          size: 14,
-                          color: i == _page ? Tone.primary : Tone.fg,
+            if (!narrow)
+              Ink(
+                width: compact ? 178 : 272,
+                decoration: const BoxDecoration(
+                  color: Tone.bg,
+                  border: Border(right: BorderSide(color: Tone.border)),
+                ),
+                child: ListView(
+                  padding: const EdgeInsets.all(14),
+                  children: [
+                    for (var i = 0; i < _pages.length; i++)
+                      ListTile(
+                        shape: RoundedRectangleBorder(
+                          borderRadius: BorderRadius.circular(8),
                         ),
+                        selected: _page == i,
+                        selectedTileColor: Tone.selected,
+                        leading: Icon(_icons[i], size: 19),
+                        title: Text(
+                          _pages[i],
+                          style: sans(
+                            size: 14,
+                            color: i == _page ? Tone.primary : Tone.fg,
+                          ),
+                        ),
+                        onTap: () => setState(() => _page = i),
                       ),
-                      onTap: () => setState(() => _page = i),
-                    ),
-                ],
+                  ],
+                ),
               ),
-            ),
             Expanded(
               child: Column(
                 children: [
                   Padding(
-                    padding: const EdgeInsets.symmetric(
-                      horizontal: 24,
-                      vertical: 12,
+                    padding: EdgeInsets.symmetric(
+                      horizontal: narrow ? 12 : 24,
+                      vertical: box.maxHeight < 520 ? 4 : 12,
                     ),
                     child: Row(
                       children: [
-                        Expanded(
-                          child: Text(
-                            _pages[_page],
-                            style: sans(size: 20, weight: FontWeight.w600),
+                        if (narrow)
+                          Expanded(
+                            child: DropdownButtonHideUnderline(
+                              child: DropdownButton<int>(
+                                isExpanded: true,
+                                value: _page,
+                                items: [
+                                  for (var i = 0; i < _pages.length; i++)
+                                    DropdownMenuItem(
+                                      value: i,
+                                      child: Text(
+                                        _pages[i],
+                                        style: sans(
+                                          size: 16,
+                                          weight: FontWeight.w600,
+                                        ),
+                                      ),
+                                    ),
+                                ],
+                                onChanged: (v) {
+                                  if (v != null) setState(() => _page = v);
+                                },
+                              ),
+                            ),
+                          )
+                        else
+                          Expanded(
+                            child: Text(
+                              _pages[_page],
+                              style: sans(size: 20, weight: FontWeight.w600),
+                            ),
                           ),
-                        ),
                         FilledButton(
                           onPressed: _saveAll,
                           style: FilledButton.styleFrom(
@@ -624,64 +652,69 @@ class SiteViewState extends State<SiteView> {
         border: Border.all(color: Tone.border),
         borderRadius: BorderRadius.circular(6),
       ),
-      child: Row(
-        children: [
-          SizedBox(
-            width: 96,
-            child: TextField(
-              controller: row.start,
-              style: mono(size: 12.5),
-              decoration: const InputDecoration(hintText: '2022-07'),
-            ),
-          ),
-          Padding(
-            padding: const EdgeInsets.symmetric(horizontal: 6),
-            child: Text('—', style: mono(size: 12, color: Tone.mutedFg)),
-          ),
-          SizedBox(
-            width: 96,
-            child: TextField(
-              controller: row.end,
-              enabled: !row.present,
-              style: mono(size: 12.5),
-              decoration: const InputDecoration(hintText: '2026-09'),
-            ),
-          ),
-          const SizedBox(width: 10),
-          Row(
+      child: LayoutBuilder(
+        builder: (context, box) {
+          final date = Row(
             children: [
+              for (final (pos, field) in [row.start, row.end].indexed) ...[
+                if (pos == 1)
+                  const Padding(
+                    padding: EdgeInsets.symmetric(horizontal: 5),
+                    child: Text('—'),
+                  ),
+                Expanded(
+                  child: TextField(
+                    controller: field,
+                    enabled: pos == 0 || !row.present,
+                    style: mono(size: 12.5),
+                    decoration: InputDecoration(
+                      hintText: pos == 0 ? '2022-07' : '2026-09',
+                    ),
+                  ),
+                ),
+              ],
               Checkbox(
                 value: row.present,
                 visualDensity: VisualDensity.compact,
                 materialTapTargetSize: MaterialTapTargetSize.shrinkWrap,
                 onChanged: (v) => setState(() => row.present = v ?? false),
               ),
-              Text('至今', style: mono(size: 11, color: Tone.mutedFg)),
+              Text('至今', style: sans(size: 12, color: Tone.mutedFg)),
             ],
-          ),
-          const SizedBox(width: 6),
-          Expanded(
-            child: TextField(
-              controller: row.role,
-              style: mono(size: 12.5),
-              decoration: const InputDecoration(hintText: '职位'),
-            ),
-          ),
-          const SizedBox(width: 8),
-          Expanded(
-            child: TextField(
-              controller: row.org,
-              style: mono(size: 12.5),
-              decoration: const InputDecoration(hintText: '公司'),
-            ),
-          ),
-          _removeButton(() {
-            setState(() {
-              final removed = _exps.removeAt(index);
-              removed.dispose();
-            });
-          }),
-        ],
+          );
+          final role = Row(
+            children: [
+              Expanded(
+                child: TextField(
+                  controller: row.role,
+                  style: sans(size: 13),
+                  decoration: const InputDecoration(hintText: '职位'),
+                ),
+              ),
+              const SizedBox(width: 8),
+              Expanded(
+                child: TextField(
+                  controller: row.org,
+                  style: sans(size: 13),
+                  decoration: const InputDecoration(hintText: '公司'),
+                ),
+              ),
+              _removeButton(
+                () => setState(() => _exps.removeAt(index).dispose()),
+              ),
+            ],
+          );
+          if (box.maxWidth < 570) {
+            return Column(children: [date, const SizedBox(height: 10), role]);
+          }
+          return Row(
+            children: [
+              SizedBox(width: 300, child: date),
+              const SizedBox(width: 12),
+              Expanded(child: role),
+            ],
+          );
+        },
       ),
     );
   }

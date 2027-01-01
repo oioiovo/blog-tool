@@ -52,7 +52,7 @@ class EditorViewState extends State<EditorView> {
   late final TextEditingController _dir;
   late final TextEditingController _content;
 
-  EditorMode _mode = EditorMode.split;
+  EditorMode? _preference;
   bool _busy = false;
   bool _expanded = false;
   List<TextEditingController> get _fields => [
@@ -298,61 +298,90 @@ class EditorViewState extends State<EditorView> {
         const SingleActivator(LogicalKeyboardKey.keyS, meta: true): _save,
         const SingleActivator(LogicalKeyboardKey.keyS, control: true): _save,
       },
-      child: Column(
-        children: [
-          _toolbar(),
-          if (_recover != null)
-            Wrap(
-              crossAxisAlignment: WrapCrossAlignment.center,
-              children: [
-                const Text('发现未保存的自动草稿'),
-                TextButton(onPressed: _restore, child: const Text('恢复到编辑器')),
-                TextButton(
-                  onPressed: () async {
-                    if (await confirmDialog(context, '放弃这份自动草稿？') && mounted) {
-                      setState(() => _recover = null);
-                      _persist();
-                    }
-                  },
-                  child: const Text('放弃草稿'),
+      child: LayoutBuilder(
+        builder: (context, box) {
+          final narrow = box.maxWidth < 720;
+          final short = box.maxHeight < 540;
+          final mode =
+              _preference ?? (narrow ? EditorMode.edit : EditorMode.split);
+          return Column(
+            children: [
+              _toolbar(mode, short),
+              ConstrainedBox(
+                constraints: BoxConstraints(
+                  // 属性可单独滚动，给编辑工具栏和正文保留空间。
+                  maxHeight: (box.maxHeight - 175).clamp(75.0, 400.0),
                 ),
-              ],
-            ),
-          if (!widget.readme) _metaPanel(),
-          Expanded(child: _contentArea()),
-          const Divider(),
-          Padding(
-            padding: const EdgeInsets.symmetric(horizontal: 18, vertical: 9),
-            child: Row(
-              children: [
-                Icon(
-                  _dirty ? Icons.circle : Icons.check,
-                  size: 12,
-                  color: _dirty ? Tone.accent : Tone.primary,
+                child: SingleChildScrollView(
+                  child: Column(
+                    children: [
+                      if (_recover != null)
+                        Wrap(
+                          crossAxisAlignment: WrapCrossAlignment.center,
+                          children: [
+                            const Text('发现未保存的自动草稿'),
+                            TextButton(
+                              onPressed: _restore,
+                              child: const Text('恢复到编辑器'),
+                            ),
+                            TextButton(
+                              onPressed: () async {
+                                if (await confirmDialog(context, '放弃这份自动草稿？') &&
+                                    mounted) {
+                                  setState(() => _recover = null);
+                                  _persist();
+                                }
+                              },
+                              child: const Text('放弃草稿'),
+                            ),
+                          ],
+                        ),
+                      if (!widget.readme) _metaPanel(narrow, short),
+                    ],
+                  ),
                 ),
-                const SizedBox(width: 7),
-                Text(
-                  _dirty ? '未保存' : '已保存到本地',
-                  style: sans(size: 12, color: Tone.mutedFg),
-                ),
-                const SizedBox(width: 12),
-                Expanded(
-                  child: Text(
-                    '$_stats    Markdown   UTF-8',
-                    textAlign: TextAlign.end,
-                    overflow: TextOverflow.ellipsis,
-                    style: sans(size: 12, color: Tone.mutedFg),
+              ),
+              Expanded(child: _contentArea(mode, narrow)),
+              if (box.maxHeight > 300) ...[
+                const Divider(),
+                Padding(
+                  padding: EdgeInsets.symmetric(
+                    horizontal: 14,
+                    vertical: short ? 4 : 9,
+                  ),
+                  child: Row(
+                    children: [
+                      Icon(
+                        _dirty ? Icons.circle : Icons.check,
+                        size: 12,
+                        color: _dirty ? Tone.accent : Tone.primary,
+                      ),
+                      const SizedBox(width: 7),
+                      Text(
+                        _dirty ? '未保存' : '已保存到本地',
+                        style: sans(size: 12, color: Tone.mutedFg),
+                      ),
+                      const SizedBox(width: 12),
+                      Expanded(
+                        child: Text(
+                          '$_stats    Markdown   UTF-8',
+                          textAlign: TextAlign.end,
+                          overflow: TextOverflow.ellipsis,
+                          style: sans(size: 12, color: Tone.mutedFg),
+                        ),
+                      ),
+                    ],
                   ),
                 ),
               ],
-            ),
-          ),
-        ],
+            ],
+          );
+        },
       ),
     );
   }
 
-  Widget _toolbar() {
+  Widget _toolbar(EditorMode mode, bool short) {
     final path = widget.readme
         ? 'README.md'
         : [
@@ -361,7 +390,7 @@ class EditorViewState extends State<EditorView> {
             '${widget.doc?.fileSlug}.md',
           ].join('  /  ');
     return Container(
-      padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
+      padding: EdgeInsets.symmetric(horizontal: 8, vertical: short ? 2 : 8),
       decoration: const BoxDecoration(
         border: Border(bottom: BorderSide(color: Tone.border)),
       ),
@@ -374,18 +403,30 @@ class EditorViewState extends State<EditorView> {
               icon: const Icon(Icons.view_sidebar_outlined, size: 19),
             ),
             Expanded(
-              child: Text(
-                path,
-                overflow: TextOverflow.ellipsis,
-                style: sans(size: 13, color: Tone.mutedFg),
+              child: Tooltip(
+                message: path,
+                child: Text(
+                  box.maxWidth < 680 ? path.split('  /  ').last : path,
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  style: sans(size: 13, color: Tone.mutedFg),
+                ),
               ),
             ),
-            if (box.maxWidth > 440)
-              _modeSwitch()
+            if (box.maxWidth >= 480)
+              _modeSwitch(mode)
             else
               PopupMenuButton<EditorMode>(
-                icon: const Icon(Icons.view_column_outlined),
-                onSelected: (m) => setState(() => _mode = m),
+                tooltip: '切换编辑模式',
+                initialValue: mode,
+                icon: Icon(
+                  [
+                    Icons.edit_outlined,
+                    Icons.view_column_outlined,
+                    Icons.visibility_outlined,
+                  ][mode.index],
+                ),
+                onSelected: (m) => setState(() => _preference = m),
                 itemBuilder: (_) => [
                   for (final m in EditorMode.values)
                     PopupMenuItem(
@@ -394,7 +435,7 @@ class EditorViewState extends State<EditorView> {
                     ),
                 ],
               ),
-            if (box.maxWidth > 680) const Spacer(),
+            if (box.maxWidth > 860) const Spacer(),
             const SizedBox(width: 8),
             if (box.maxWidth > 540)
               _outlineButton(
@@ -464,11 +505,11 @@ class EditorViewState extends State<EditorView> {
     );
   }
 
-  Widget _modeSwitch() {
+  Widget _modeSwitch(EditorMode current) {
     Widget item(String label, EditorMode mode) {
-      final active = _mode == mode;
+      final active = current == mode;
       return InkWell(
-        onTap: () => setState(() => _mode = mode),
+        onTap: () => setState(() => _preference = mode),
         child: Container(
           padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 11),
           color: active ? Tone.selected : Colors.transparent,
@@ -507,9 +548,14 @@ class EditorViewState extends State<EditorView> {
     );
   }
 
-  Widget _metaPanel() {
+  Widget _metaPanel(bool narrow, bool short) {
     return Container(
-      padding: const EdgeInsets.fromLTRB(26, 18, 26, 8),
+      padding: EdgeInsets.fromLTRB(
+        narrow ? 14 : 26,
+        short ? 5 : 14,
+        narrow ? 14 : 26,
+        short ? 2 : 8,
+      ),
       decoration: const BoxDecoration(
         color: Tone.card,
         border: Border(bottom: BorderSide(color: Tone.border)),
@@ -518,7 +564,10 @@ class EditorViewState extends State<EditorView> {
         children: [
           TextField(
             controller: _title,
-            style: sans(size: 26, weight: FontWeight.w600),
+            style: sans(
+              size: narrow || short ? 21 : 26,
+              weight: FontWeight.w600,
+            ),
             decoration: const InputDecoration(
               hintText: '标题',
               contentPadding: EdgeInsets.zero,
@@ -557,18 +606,33 @@ class EditorViewState extends State<EditorView> {
             ],
           ),
           if (_expanded) ...[
-            Row(
-              children: [
-                Expanded(child: _field('slug（文件名）', _slug)),
-                const SizedBox(width: 8),
-                Expanded(child: _field('日期 YYYY-MM-DD', _date)),
-                const SizedBox(width: 8),
-                Expanded(child: _field('标签，逗号分隔', _tags)),
-                const SizedBox(width: 8),
-                Expanded(child: _field('分类 dir', _dir)),
-              ],
+            LayoutBuilder(
+              builder: (context, box) {
+                final columns = box.maxWidth < 330
+                    ? 1
+                    : box.maxWidth < 730
+                    ? 2
+                    : 4;
+                final width = (box.maxWidth - 10 * (columns - 1)) / columns;
+                return Padding(
+                  padding: const EdgeInsets.only(top: 8),
+                  child: Wrap(
+                    spacing: 10,
+                    runSpacing: 14,
+                    children: [
+                      for (final pair in [
+                        ('slug（文件名）', _slug),
+                        ('日期 YYYY-MM-DD', _date),
+                        ('标签，逗号分隔', _tags),
+                        ('分类 dir', _dir),
+                      ])
+                        SizedBox(width: width, child: _field(pair.$1, pair.$2)),
+                    ],
+                  ),
+                );
+              },
             ),
-            const SizedBox(height: 8),
+            const SizedBox(height: 14),
             TextField(
               controller: _summary,
               style: sans(size: 12),
@@ -581,18 +645,23 @@ class EditorViewState extends State<EditorView> {
     );
   }
 
-  Widget _contentArea() {
-    switch (_mode) {
+  Widget _contentArea(EditorMode mode, bool narrow) {
+    switch (mode) {
       case EditorMode.edit:
         return _editorPane();
       case EditorMode.preview:
         return _previewPane();
       case EditorMode.split:
-        return Row(
+        return Flex(
+          direction: narrow ? Axis.vertical : Axis.horizontal,
           children: [
-            Expanded(child: _pane('MARKDOWN', _editorPane())),
-            Container(width: 1, color: Tone.border),
-            Expanded(child: _pane('实时预览', _previewPane())),
+            Expanded(
+              child: narrow ? _editorPane() : _pane('MARKDOWN', _editorPane()),
+            ),
+            if (narrow) const Divider() else const VerticalDivider(),
+            Expanded(
+              child: narrow ? _previewPane() : _pane('实时预览', _previewPane()),
+            ),
           ],
         );
     }

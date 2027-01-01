@@ -52,6 +52,8 @@ class PostsViewState extends State<PostsView> {
   var _editorKey = GlobalKey<EditorViewState>();
   (bool, String?, String?)? _opened;
   bool _collapsed = false;
+  bool _drawerOpen = false;
+
   bool _imagesOpen = false;
   String _query = '';
   final _search = TextEditingController();
@@ -64,7 +66,13 @@ class PostsViewState extends State<PostsView> {
   }
 
   bool get dirty => _editorKey.currentState?.dirty ?? false;
-  void _toggle() => setState(() => _collapsed = !_collapsed);
+  void _toggle(bool overlay) => setState(() {
+    if (overlay) {
+      _drawerOpen = !_drawerOpen;
+    } else {
+      _collapsed = !_collapsed;
+    }
+  });
 
   DirNode _tree = DirNode('', '');
   final Set<String> _expanded = <String>{};
@@ -100,6 +108,7 @@ class PostsViewState extends State<PostsView> {
     try {
       final doc = widget.repo.readPost(brief.dir, brief.fileSlug);
       setState(() {
+        _drawerOpen = false;
         _doc = doc;
         _readme = false;
       });
@@ -110,6 +119,7 @@ class PostsViewState extends State<PostsView> {
 
   void _openReadme() {
     setState(() {
+      _drawerOpen = false;
       _doc = PostDoc(
         dir: '',
         fileSlug: 'README',
@@ -148,6 +158,7 @@ class PostsViewState extends State<PostsView> {
       widget.repo.writePost(doc);
       _expanded.add(dir);
       setState(() {
+        _drawerOpen = false;
         _doc = widget.repo.readPost(dir, slug);
         _readme = false;
       });
@@ -478,6 +489,7 @@ class PostsViewState extends State<PostsView> {
       return;
     }
     editor.insertAtCursor('\n![$name](${widget.repo.imageUrl(name)})\n');
+    if (_drawerOpen) setState(() => _drawerOpen = false);
     widget.onToast('已插入图片');
   }
 
@@ -494,123 +506,205 @@ class PostsViewState extends State<PostsView> {
 
   @override
   Widget build(BuildContext context) {
-    return CallbackShortcuts(
-      bindings: {
-        for (final key in [
-          const SingleActivator(LogicalKeyboardKey.keyF, meta: true),
-          const SingleActivator(LogicalKeyboardKey.keyF, control: true),
-        ])
-          key: () {
-            setState(() => _collapsed = false);
-            _focus.requestFocus();
+    return LayoutBuilder(
+      builder: (context, area) {
+        final overlay = area.maxWidth < 760;
+        return CallbackShortcuts(
+          bindings: {
+            if (overlay && _drawerOpen && _doc != null)
+              const SingleActivator(LogicalKeyboardKey.escape): () =>
+                  _toggle(true),
+            for (final key in [
+              const SingleActivator(LogicalKeyboardKey.keyF, meta: true),
+              const SingleActivator(LogicalKeyboardKey.keyF, control: true),
+            ])
+              key: () {
+                setState(() {
+                  if (overlay) {
+                    _drawerOpen = true;
+                  } else {
+                    _collapsed = false;
+                  }
+                });
+                _focus.requestFocus();
+              },
           },
+          child: Focus(
+            autofocus: true,
+            child: Stack(
+              fit: StackFit.expand,
+              children: [
+                Row(
+                  children: [
+                    if (!overlay && !_collapsed)
+                      SizedBox(
+                        width: area.maxWidth < 1000 ? 250 : 272,
+                        child: _sidebar(false),
+                      ),
+                    Expanded(
+                      key: const ValueKey('workspace'),
+                      child: _editorArea(overlay),
+                    ),
+                  ],
+                ),
+                if (overlay && (_drawerOpen || _doc == null)) ...[
+                  if (_doc != null)
+                    ModalBarrier(
+                      color: Colors.black26,
+                      onDismiss: () => _toggle(overlay),
+                    ),
+                  Align(
+                    alignment: Alignment.centerLeft,
+                    child: Material(
+                      elevation: _doc == null ? 0 : 6,
+                      color: Tone.bg,
+                      child: SizedBox(
+                        width: _doc == null
+                            ? double.infinity
+                            : area.maxWidth.clamp(0.0, 300.0),
+                        child: _sidebar(true),
+                      ),
+                    ),
+                  ),
+                ],
+              ],
+            ),
+          ),
+        );
       },
-      child: Focus(
-        autofocus: true,
-        child: Row(
-          children: [
-            if (!_collapsed) _sidebar(),
-            Expanded(key: const ValueKey('workspace'), child: _editorArea()),
-          ],
-        ),
-      ),
     );
   }
 
-  Widget _sidebar() {
-    return Ink(
-      width: 272,
-      decoration: const BoxDecoration(
-        color: Tone.bg,
-        border: Border(right: BorderSide(color: Tone.border)),
-      ),
-      child: Column(
-        children: [
-          Padding(
-            padding: const EdgeInsets.fromLTRB(14, 18, 14, 12),
-            child: Row(
-              children: [
-                Expanded(
-                  child: FilledButton.icon(
-                    style: FilledButton.styleFrom(
-                      shape: RoundedRectangleBorder(
-                        borderRadius: BorderRadius.circular(8),
+  Widget _sidebar(bool overlay) {
+    return LayoutBuilder(
+      builder: (context, box) {
+        final short = box.maxHeight < 510;
+        final minHeight = _imagesOpen ? 530.0 : 380.0;
+        final panel = Ink(
+          width: box.maxWidth,
+          decoration: const BoxDecoration(
+            color: Tone.bg,
+            border: Border(right: BorderSide(color: Tone.border)),
+          ),
+          child: Column(
+            children: [
+              Padding(
+                padding: EdgeInsets.fromLTRB(
+                  14,
+                  short ? 4 : 18,
+                  14,
+                  short ? 4 : 12,
+                ),
+                child: Row(
+                  children: [
+                    Expanded(
+                      child: FilledButton.icon(
+                        style: FilledButton.styleFrom(
+                          shape: RoundedRectangleBorder(
+                            borderRadius: BorderRadius.circular(8),
+                          ),
+                        ),
+                        onPressed: () => _createPost(''),
+                        icon: const Icon(Icons.add, size: 18),
+                        label: const Text('新建文章'),
                       ),
                     ),
-                    onPressed: () => _createPost(''),
-                    icon: const Icon(Icons.add, size: 18),
-                    label: const Text('新建文章'),
+                    IconButton(
+                      tooltip: '新建目录',
+                      onPressed: () => _createDir(''),
+                      icon: const Icon(
+                        Icons.create_new_folder_outlined,
+                        size: 20,
+                      ),
+                    ),
+                    IconButton(
+                      tooltip: '导入 Markdown',
+                      onPressed: () => _importMarkdown(''),
+                      icon: const Icon(Icons.file_upload_outlined, size: 20),
+                    ),
+                  ],
+                ),
+              ),
+              Padding(
+                padding: const EdgeInsets.symmetric(horizontal: 14),
+                child: TextField(
+                  controller: _search,
+                  focusNode: _focus,
+                  style: sans(size: 13),
+                  onChanged: (v) =>
+                      setState(() => _query = v.trim().toLowerCase()),
+                  decoration: InputDecoration(
+                    filled: true,
+                    fillColor: Colors.white,
+                    hintText: '搜索标题或文件名',
+                    prefixIcon: const Icon(Icons.search, size: 18),
+                    suffixIcon: _query.isEmpty
+                        ? null
+                        : IconButton(
+                            icon: const Icon(Icons.close, size: 16),
+                            onPressed: () {
+                              _search.clear();
+                              setState(() => _query = '');
+                            },
+                          ),
                   ),
                 ),
-                IconButton(
-                  tooltip: '新建目录',
-                  onPressed: () => _createDir(''),
-                  icon: const Icon(Icons.create_new_folder_outlined, size: 20),
-                ),
-                IconButton(
-                  tooltip: '导入 Markdown',
-                  onPressed: () => _importMarkdown(''),
-                  icon: const Icon(Icons.file_upload_outlined, size: 20),
-                ),
-              ],
-            ),
-          ),
-          Padding(
-            padding: const EdgeInsets.symmetric(horizontal: 14),
-            child: TextField(
-              controller: _search,
-              focusNode: _focus,
-              style: sans(size: 13),
-              onChanged: (v) => setState(() => _query = v.trim().toLowerCase()),
-              decoration: InputDecoration(
-                filled: true,
-                fillColor: Colors.white,
-                hintText: '搜索标题或文件名',
-                prefixIcon: const Icon(Icons.search, size: 18),
-                suffixIcon: _query.isEmpty
-                    ? null
-                    : IconButton(
-                        icon: const Icon(Icons.close, size: 16),
-                        onPressed: () {
-                          _search.clear();
-                          setState(() => _query = '');
-                        },
-                      ),
               ),
-            ),
-          ),
-          Padding(
-            padding: const EdgeInsets.fromLTRB(18, 18, 14, 6),
-            child: Row(
-              children: [
-                Text('文章目录', style: sans(size: 13, weight: FontWeight.w600)),
-                const Spacer(),
-                Text(
-                  'content/posts',
-                  style: mono(size: 11, color: Tone.mutedFg),
+              Padding(
+                padding: EdgeInsets.fromLTRB(
+                  18,
+                  short ? 2 : 18,
+                  14,
+                  short ? 2 : 6,
                 ),
-              ],
-            ),
+                child: Row(
+                  children: [
+                    Text(
+                      '文章目录',
+                      style: sans(size: 13, weight: FontWeight.w600),
+                    ),
+                    const Spacer(),
+                    if (overlay && _doc != null)
+                      IconButton(
+                        tooltip: '收起目录',
+                        onPressed: () => _toggle(overlay),
+                        icon: const Icon(Icons.close, size: 17),
+                      )
+                    else
+                      Text(
+                        'content/posts',
+                        style: mono(size: 11, color: Tone.mutedFg),
+                      ),
+                  ],
+                ),
+              ),
+              Expanded(child: _treeList()),
+              const Divider(),
+              ListTile(
+                dense: true,
+                selected: _readme,
+                leading: const Icon(Icons.article_outlined, size: 18),
+                title: const Text('README.md'),
+                onTap: _openReadme,
+              ),
+              ListTile(
+                dense: true,
+                leading: const Icon(Icons.image_outlined, size: 18),
+                title: Text('图片库  ·  ${_images.length}'),
+                trailing: Icon(
+                  _imagesOpen ? Icons.expand_less : Icons.expand_more,
+                ),
+                onTap: () => setState(() => _imagesOpen = !_imagesOpen),
+              ),
+              if (_imagesOpen) _imageSection(),
+            ],
           ),
-          Expanded(child: _treeList()),
-          const Divider(),
-          ListTile(
-            dense: true,
-            selected: _readme,
-            leading: const Icon(Icons.article_outlined, size: 18),
-            title: const Text('README.md'),
-            onTap: _openReadme,
-          ),
-          ListTile(
-            dense: true,
-            leading: const Icon(Icons.image_outlined, size: 18),
-            title: Text('图片库  ·  ${_images.length}'),
-            trailing: Icon(_imagesOpen ? Icons.expand_less : Icons.expand_more),
-            onTap: () => setState(() => _imagesOpen = !_imagesOpen),
-          ),
-          if (_imagesOpen) _imageSection(),
-        ],
-      ),
+        );
+        if (box.maxHeight >= minHeight) return panel;
+        return SingleChildScrollView(
+          child: SizedBox(height: minHeight, child: panel),
+        );
+      },
     );
   }
 
@@ -884,7 +978,7 @@ class PostsViewState extends State<PostsView> {
     );
   }
 
-  Widget _editorArea() {
+  Widget _editorArea(bool overlay) {
     final path = (_readme, _doc?.dir, _doc?.fileSlug);
     if (_opened != path) {
       _opened = path;
@@ -893,7 +987,7 @@ class PostsViewState extends State<PostsView> {
     if (_readme && _doc != null) {
       return EditorView(
         key: _editorKey,
-        onToggle: _toggle,
+        onToggle: () => _toggle(overlay),
         repo: widget.repo,
         doc: _doc,
         readme: true,
@@ -913,7 +1007,7 @@ class PostsViewState extends State<PostsView> {
     if (doc != null) {
       return EditorView(
         key: _editorKey,
-        onToggle: _toggle,
+        onToggle: () => _toggle(overlay),
         repo: widget.repo,
         doc: doc,
         onSaved: (saved) {
@@ -943,32 +1037,34 @@ class PostsViewState extends State<PostsView> {
           child: IconButton(
             tooltip: '切换侧栏',
             icon: const Icon(Icons.view_sidebar_outlined),
-            onPressed: _toggle,
+            onPressed: () => _toggle(overlay),
           ),
         ),
         Expanded(
           child: Center(
-            child: Column(
-              mainAxisSize: MainAxisSize.min,
-              children: [
-                Image.asset('assets/icon.png', width: 60, height: 60),
-                const SizedBox(height: 20),
-                Text(
-                  '选择一篇文章开始编辑',
-                  style: sans(size: 20, weight: FontWeight.w600),
-                ),
-                const SizedBox(height: 12),
-                Text(
-                  '从左侧打开文章，或导入 Markdown 文件',
-                  style: sans(color: Tone.mutedFg),
-                ),
-                const SizedBox(height: 20),
-                OutlinedButton.icon(
-                  onPressed: () => _createPost(''),
-                  icon: const Icon(Icons.add),
-                  label: const Text('开始写作'),
-                ),
-              ],
+            child: SingleChildScrollView(
+              child: Column(
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  Image.asset('assets/icon.png', width: 60, height: 60),
+                  const SizedBox(height: 20),
+                  Text(
+                    '选择一篇文章开始编辑',
+                    style: sans(size: 20, weight: FontWeight.w600),
+                  ),
+                  const SizedBox(height: 12),
+                  Text(
+                    '从左侧打开文章，或导入 Markdown 文件',
+                    style: sans(color: Tone.mutedFg),
+                  ),
+                  const SizedBox(height: 20),
+                  OutlinedButton.icon(
+                    onPressed: () => _createPost(''),
+                    icon: const Icon(Icons.add),
+                    label: const Text('开始写作'),
+                  ),
+                ],
+              ),
             ),
           ),
         ),

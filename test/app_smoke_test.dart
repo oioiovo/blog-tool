@@ -1,3 +1,4 @@
+import 'package:blog_admin/src/adaptive_header.dart';
 import 'dart:io';
 
 import 'package:blog_admin/src/app_shell.dart';
@@ -67,7 +68,7 @@ void main() {
     await pumpApp(tester);
 
     expect(find.text('选择一篇文章开始编辑'), findsOneWidget);
-    expect(find.text('hello.md'), findsOneWidget);
+    expect(find.text('hello.md').hitTestable(), findsOneWidget);
 
     await tester.tap(find.text('hello.md'));
     await tester.pumpAndSettle();
@@ -228,5 +229,121 @@ void main() {
     ).readAsStringSync();
     expect(about, contains('至今'));
     expect(about, contains('hi'));
+  });
+
+  testWidgets('不同窗口宽度均可直接发布及访问更多操作', (tester) async {
+    addTearDown(() => tester.binding.setSurfaceSize(null));
+    HeaderAction? action;
+    for (final w in [
+      1440,
+      1140,
+      1139,
+      1080,
+      1079,
+      900,
+      800,
+      790,
+      789,
+      760,
+      759,
+      650,
+      570,
+      569,
+      520,
+      480,
+      360,
+      320,
+    ]) {
+      await tester.binding.setSurfaceSize(Size(w.toDouble(), 500));
+      await tester.pumpWidget(
+        MaterialApp(
+          theme: buildTheme(),
+          home: Scaffold(
+            body: AdaptiveHeader(
+              root: 'demo',
+              tab: 0,
+              onTab: (_) {},
+              onAction: (a) => action = a,
+              busy: false,
+              status: '草稿上传未完成',
+              changed: 1234,
+              accountLabel: 'GitHub 已连接',
+            ),
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+      expect(find.byType(Scrollable), findsNothing);
+      expect(
+        tester.getRect(find.text('发布')).right,
+        lessThanOrEqualTo(w.toDouble()),
+      );
+      action = null;
+      await tester.tap(find.text('发布'));
+      expect(action, HeaderAction.publish);
+    }
+    await tester.tap(find.byTooltip('更多操作'));
+    await tester.pumpAndSettle();
+    expect(find.text('GitHub 已连接'), findsOneWidget);
+    expect(find.text('拉取远端草稿'), findsOneWidget);
+    await tester.tap(find.text('上传并同步草稿'));
+    await tester.pumpAndSettle();
+    expect(action, HeaderAction.upload);
+  });
+
+  testWidgets('切换窗口尺寸时文章编辑状态、目录及配置页仍可使用', (tester) async {
+    await pumpApp(tester);
+    await tester.tap(find.text('hello.md'));
+    await tester.pumpAndSettle();
+    await tester.enterText(
+      find.widgetWithText(TextField, 'Hello World'),
+      '未保存的标题',
+    );
+    for (final size in [
+      const Size(1024, 640),
+      const Size(800, 600),
+      const Size(760, 480),
+      const Size(640, 420),
+      const Size(480, 440),
+      const Size(320, 360),
+    ]) {
+      await tester.binding.setSurfaceSize(size);
+      await tester.pumpAndSettle();
+      expect(find.text('未保存的标题'), findsOneWidget);
+      expect(find.text('保存').hitTestable(), findsOneWidget);
+      expect(find.text('发布').hitTestable(), findsOneWidget);
+    }
+    await tester.tap(find.byTooltip('切换侧栏'));
+    await tester.pumpAndSettle();
+    expect(find.text('hello.md').hitTestable(), findsOneWidget);
+    await tester.tap(find.byTooltip('收起目录'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.byTooltip('切换编辑模式'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('分屏'));
+    await tester.pumpAndSettle();
+    expect(find.byType(MarkdownBody), findsOneWidget);
+    expect(
+      tester.getTopLeft(find.byType(MarkdownBody)).dy,
+      greaterThan(
+        tester
+            .getTopLeft(find.widgetWithText(TextField, '在此输入 Markdown 正文'))
+            .dy,
+      ),
+    );
+    await tester.pumpAndSettle();
+    await tester.tap(find.byTooltip('站点配置'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('基本信息'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('工作经历').last);
+    await tester.pumpAndSettle();
+    expect(find.text('工程师'), findsOneWidget);
+    expect(find.text('保存全部').hitTestable(), findsOneWidget);
+    await tester.tap(find.byTooltip('文章'));
+    await tester.binding.setSurfaceSize(const Size(1366, 768));
+    await tester.pumpAndSettle();
+    expect(find.text('未保存的标题'), findsOneWidget);
+    expect(find.byType(MarkdownBody), findsOneWidget);
   });
 }
