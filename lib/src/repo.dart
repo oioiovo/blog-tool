@@ -17,105 +17,6 @@ class BlogRepo {
   String get readmePath => p.join(root, 'content', 'README.md');
   String configPath(String name) => p.join(root, 'config', '$name.json');
 
-  // ---------- 仓库定位 ----------
-
-  // macOS 沙盒允许查询目录是否存在，即使没有读取文件的权限。
-  // 路径提示只用于文件选择器，启动只使用已恢复授权的目录。
-  static Future<BlogRepo?> locate({
-    String? authorizedPath,
-    bool? requireGrant,
-  }) async {
-    if (requireGrant ?? Platform.isMacOS) {
-      if (authorizedPath == null || !canOpenRepository(authorizedPath)) {
-        return null;
-      }
-      return BlogRepo(authorizedPath);
-    }
-
-    final env = Platform.environment['BLOG_REPO'];
-    if (env != null && env.isNotEmpty && _looksLikeRepo(env)) {
-      return BlogRepo(p.normalize(env));
-    }
-
-    if (authorizedPath != null && _looksLikeRepo(authorizedPath)) {
-      return BlogRepo(authorizedPath);
-    }
-
-    final saved = await _readSavedRoot();
-    if (saved != null && _looksLikeRepo(saved)) return BlogRepo(saved);
-
-    final cwd = Directory.current.path;
-    final fromCwd = findRoot(cwd);
-    if (fromCwd != null) return BlogRepo(fromCwd);
-
-    final exeDir = p.dirname(Platform.resolvedExecutable);
-    final fromExe = findRoot(exeDir);
-    if (fromExe != null) return BlogRepo(fromExe);
-
-    final sibling = buildRootHint(Platform.resolvedExecutable);
-    if (sibling != null && _looksLikeRepo(sibling)) return BlogRepo(sibling);
-
-    return null;
-  }
-
-  static bool canOpenRepository(String root) {
-    if (!isValidRoot(root)) return false;
-    try {
-      final git = p.join(root, '.git');
-      final head = File(p.join(git, 'HEAD'));
-      if (!head.existsSync() || head.readAsStringSync().trim().isEmpty) {
-        return false;
-      }
-      // 验证实际写权限，不触碰索引、分支及用户文件。
-      final probe = Directory(git).createTempSync('blog-admin-access-');
-      probe.deleteSync();
-      return true;
-    } on FileSystemException {
-      return false;
-    }
-  }
-
-  static String? buildRootHint(String executable) {
-    final parts = p.split(executable);
-    for (var i = parts.length - 3; i > 0; i--) {
-      if (parts[i] == 'blog-tool' && parts[i + 1] == 'build') {
-        return p.join(p.joinAll(parts.take(i)), 'blog');
-      }
-    }
-    return null;
-  }
-
-  static Future<void> remember(String path) async {
-    final file = _savedRootFile();
-    if (file == null) return;
-    try {
-      await file.writeAsString(jsonEncode({'repoRoot': path}));
-    } catch (_) {
-      // 配置写入失败不影响主流程
-    }
-  }
-
-  static File? _savedRootFile() {
-    final home =
-        Platform.environment['HOME'] ?? Platform.environment['USERPROFILE'];
-    if (home == null || home.isEmpty) return null;
-    return File(p.join(home, '.blog_admin.json'));
-  }
-
-  static Future<String?> _readSavedRoot() async {
-    final file = _savedRootFile();
-    if (file == null || !file.existsSync()) return null;
-    try {
-      final data = jsonDecode(await file.readAsString());
-      if (data is Map && data['repoRoot'] is String) {
-        return data['repoRoot'] as String;
-      }
-    } catch (_) {
-      // 忽略损坏的配置文件
-    }
-    return null;
-  }
-
   static bool _looksLikeRepo(String dir) {
     final d = Directory(dir);
     if (!d.existsSync()) return false;
@@ -124,18 +25,6 @@ class BlogRepo {
   }
 
   static bool isValidRoot(String dir) => _looksLikeRepo(dir);
-
-  // Finder 启动时 cwd 通常不在仓库中，Flutter 的 .app 可能嵌套多层。
-  static String? findRoot(String start) {
-    var dir = p.normalize(start);
-    while (true) {
-      if (_looksLikeRepo(dir)) return dir;
-      final parent = p.dirname(dir);
-      if (parent == dir) break;
-      dir = parent;
-    }
-    return null;
-  }
 
   // ---------- 路径安全 ----------
 

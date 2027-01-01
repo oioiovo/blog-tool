@@ -1,4 +1,4 @@
-import 'dart:io';
+import 'github_account.dart';
 import 'workspace.dart';
 import 'sync_dialogs.dart';
 import 'package:flutter/material.dart';
@@ -9,8 +9,9 @@ import 'site_view.dart';
 import 'ui.dart';
 
 class AppShell extends StatefulWidget {
-  const AppShell({super.key, required this.repo, this.onReselect});
-  final VoidCallback? onReselect;
+  const AppShell({super.key, required this.repo, this.workspace, this.account});
+  final Workspace? workspace;
+  final GitHubAccount? account;
 
   final BlogRepo repo;
 
@@ -32,8 +33,7 @@ class _AppShellState extends State<AppShell> {
   @override
   void initState() {
     super.initState();
-    if (FileSystemEntity.typeSync('${widget.repo.root}/.git') !=
-        FileSystemEntityType.notFound) {
+    if (widget.workspace != null) {
       _busy = true;
       WidgetsBinding.instance.addPostFrameCallback((_) {
         if (mounted) _start();
@@ -43,7 +43,7 @@ class _AppShellState extends State<AppShell> {
 
   Future<void> _start() async {
     try {
-      final workspace = await Workspace.open(widget.repo.root);
+      final workspace = widget.workspace!;
       if (!mounted) return;
       _error = null;
       try {
@@ -52,13 +52,7 @@ class _AppShellState extends State<AppShell> {
         _ws = workspace;
       }
     } catch (e) {
-      final message = e.toString();
-      _error =
-          message.contains('Operation not permitted') ||
-              message.contains('Permission denied') &&
-                  message.contains('working directory')
-          ? '无法访问仓库目录，请重新选择并授权。\n${widget.repo.root}'
-          : message;
+      _error = e.toString();
     } finally {
       if (mounted) setState(() => _busy = false);
     }
@@ -116,6 +110,21 @@ class _AppShellState extends State<AppShell> {
 
   void _saveVersion() => _run((ws) => ws.checkpoint(), reload: false);
 
+  Future<bool> _account({bool manage = false}) async {
+    final auth = widget.account;
+    if (auth == null) return false;
+    if (manage || auth.token == null) {
+      await showDialog<void>(
+        context: context,
+        barrierDismissible: false,
+        builder: (_) => GitHubDialog(account: auth),
+      );
+      if (!mounted) return false;
+      setState(() {});
+    }
+    return auth.token != null;
+  }
+
   Future<void> _publish(Workspace ws) async {
     await ws.sync(_resolve);
     if (!mounted) return;
@@ -136,6 +145,7 @@ class _AppShellState extends State<AppShell> {
         )) {
       return;
     }
+    if (!await _account()) return;
     await ws.publish(paths, reviewed);
     _toast('已推送到 main，网站将由 GitHub Pages 部署');
   }
@@ -151,6 +161,7 @@ class _AppShellState extends State<AppShell> {
     )) {
       return;
     }
+    if (!await _account()) return;
     await ws.pushDrafts(_resolve);
     _toast('草稿已同步到 origin/drafts');
   }
@@ -180,11 +191,6 @@ class _AppShellState extends State<AppShell> {
                 mainAxisSize: MainAxisSize.min,
                 children: [
                   SelectableText(_error!),
-                  if (widget.onReselect != null)
-                    FilledButton(
-                      onPressed: widget.onReselect,
-                      child: const Text('重新选择并授权仓库'),
-                    ),
                   TextButton(
                     onPressed: () {
                       setState(() => _busy = true);
@@ -237,7 +243,7 @@ class _AppShellState extends State<AppShell> {
             child: SizedBox(
               width: MediaQuery.sizeOf(
                 context,
-              ).width.clamp(960.0, double.infinity),
+              ).width.clamp(1120.0, double.infinity),
               child: _header(),
             ),
           ),
@@ -300,6 +306,21 @@ class _AppShellState extends State<AppShell> {
           const SizedBox(width: 4),
           _tabButton('站点配置', 1),
           const Spacer(),
+          if (widget.account != null) ...[
+            TextButton.icon(
+              onPressed: _busy ? null : () => _account(manage: true),
+              icon: Icon(
+                widget.account!.token == null
+                    ? Icons.person_outline
+                    : Icons.verified_user_outlined,
+                size: 17,
+              ),
+              label: Text(
+                widget.account!.token == null ? '连接 GitHub' : 'GitHub 已连接',
+              ),
+            ),
+            const SizedBox(width: 10),
+          ],
           if (_ws != null) ...[
             Text(
               _busy ? '处理中…' : _ws!.status,

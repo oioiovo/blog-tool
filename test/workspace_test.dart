@@ -15,6 +15,8 @@ void main() {
   Future<Resolution?> defer(Conflict conflict) async => null;
   File file(String root, String name) => File('$root/content/posts/$name.md');
   String post(String body) => '---\ntitle: 测试\n---\n\n$body\n';
+  Future<Workspace> openDevice(String device) =>
+      Workspace.open(Directory('$device-app'), remote: origin);
   setUp(() async {
     tmp = Directory.systemTemp.createTempSync('blog-sync-');
     a = '${tmp.path}/a';
@@ -44,8 +46,8 @@ void main() {
     file(a, 'one').writeAsStringSync('开发修改');
     await git(a, ['add', '.']);
     final staged = await git(a, ['write-tree']);
-    final first = await Workspace.open(a);
-    final second = await Workspace.open(b);
+    final first = await openDevice(a);
+    final second = await openDevice(b);
     file(first.repo.root, 'one').writeAsStringSync(post('local'));
     file(first.repo.root, '新文章').writeAsStringSync(post('draft'));
     await first.checkpoint();
@@ -73,7 +75,7 @@ void main() {
     expect(second.changes, ['content/posts/新文章.md']);
   });
   test('冲突暂缓不落盘，手动合并并恢复', () async {
-    final x = await Workspace.open(a), y = await Workspace.open(b);
+    final x = await openDevice(a), y = await openDevice(b);
     final mine = file(y.repo.root, 'one');
     file(x.repo.root, 'one').writeAsStringSync(post('remote'));
     mine.writeAsStringSync(post('mine'));
@@ -93,7 +95,7 @@ void main() {
     expect(mine.readAsStringSync(), post('mine'));
   });
   test('拒绝过期发布并保留离线编辑', () async {
-    final x = await Workspace.open(a), y = await Workspace.open(b);
+    final x = await openDevice(a), y = await openDevice(b);
     for (final w in [x, y]) {
       file(w.repo.root, 'one').writeAsStringSync(post(w.repo.root));
       await w.checkpoint();
@@ -109,7 +111,7 @@ void main() {
     expect(file(y.repo.root, 'one').readAsStringSync(), post(y.repo.root));
   });
   test('两端同名图片保留副本、修改远端文章引用并随文章发布', () async {
-    final x = await Workspace.open(a), y = await Workspace.open(b);
+    final x = await openDevice(a), y = await openDevice(b);
     for (final ws in [x, y]) {
       ws.repo.saveImage('a.png', [0, 1, ws == x ? 2 : 3]);
       file(
@@ -136,7 +138,7 @@ void main() {
   });
 
   test('重命名必须成对发布，删除冲突可选择保留', () async {
-    final x = await Workspace.open(a), y = await Workspace.open(b);
+    final x = await openDevice(a), y = await openDevice(b);
     file(x.repo.root, 'one').renameSync(file(x.repo.root, 'two').path);
     await x.checkpoint();
     final selected = await x.selection({'content/posts/two.md'});
@@ -157,6 +159,19 @@ void main() {
     );
     expect(file(y.repo.root, 'two').readAsStringSync(), post('changed'));
     expect(file(y.repo.root, 'new').readAsStringSync(), post('extra'));
+  });
+
+  test('首次克隆创建普通 workspace 分支，再次启动无需网络并保留编辑', () async {
+    final x = await openDevice(a);
+    expect(await git(x.repo.root, ['branch', '--show-current']), 'workspace');
+    expect(Directory('${x.repo.root}/.git').existsSync(), isTrue);
+    expect(x.repo.root, '$a-app${Platform.pathSeparator}repository');
+    file(x.repo.root, 'one').writeAsStringSync(post('offline'));
+    Directory(origin).renameSync('$origin.offline');
+    final next = await openDevice(a);
+    await expectLater(next.sync(defer), throwsA(isA<SyncProblem>()));
+    expect(file(next.repo.root, 'one').readAsStringSync(), post('offline'));
+    expect(next.changes, contains('content/posts/one.md'));
   });
 
   test('字段级合并', () {

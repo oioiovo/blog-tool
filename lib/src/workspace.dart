@@ -41,8 +41,11 @@ enum Choice { local, remote, edit, both }
 typedef Resolution = ({Choice choice, String text});
 typedef Resolver = Future<Resolution?> Function(Conflict conflict);
 
+const blogRemote = 'https://github.com/oioiovo/blog.git';
+
 class _Git {
-  _Git(this.root);
+  _Git(this.root, {this.token});
+  final String? Function()? token;
   final String root;
   Future<String> run(
     List<String> args, {
@@ -51,12 +54,41 @@ class _Git {
     bool raw = false,
   }) async {
     final executable = await gitExecutable;
+    final authPush = args.first == 'push' && token != null;
+    String? header;
+    if (authPush) {
+      if (await run(['remote', 'get-url', '--push', '--all', 'origin']) !=
+          blogRemote) {
+        throw SyncProblem('远端地址与博客不符，已阻止上传');
+      }
+      final secret = token!();
+      if (secret == null || secret.isEmpty) throw SyncProblem('请先连接 GitHub');
+      header =
+          'Authorization: Basic ${base64Encode(utf8.encode("x-access-token:$secret"))}';
+    }
     final process = await Process.start(
       executable,
-      ['--literal-pathspecs', '-c', 'core.quotepath=false', ...args],
+      [
+        '--literal-pathspecs',
+        '-c',
+        'core.quotepath=false',
+        '-c',
+        'credential.helper=',
+        '-c',
+        'http.followRedirects=false',
+        if (header != null)
+          '--config-env=http.$blogRemote.extraHeader=BLOG_GIT_HEADER',
+        ...args,
+      ],
       workingDirectory: root,
       environment: {
         ...gitEnvironment(executable),
+        'GIT_CONFIG_NOSYSTEM': '1',
+        'GIT_CONFIG_GLOBAL': Platform.isWindows ? 'NUL' : '/dev/null',
+        'GIT_TRACE': '0',
+        'GIT_TRACE_CURL': '0',
+        'GIT_CURL_VERBOSE': '0',
+        'BLOG_GIT_HEADER': ?header,
         'GIT_TERMINAL_PROMPT': '0',
         'GIT_MERGE_AUTOEDIT': 'no',
         'GIT_INDEX_FILE': ?index,
@@ -70,7 +102,7 @@ class _Git {
         .join();
     unawaited(process.stdin.close());
     final code = await process.exitCode.timeout(
-      const Duration(seconds: 45),
+      Duration(seconds: args.first == 'clone' ? 180 : 45),
       onTimeout: () {
         process.kill();
         throw SyncProblem('Git 操作超时，请检查网络和凭据');
@@ -79,6 +111,15 @@ class _Git {
     final out = await output;
     final err = await errors;
     if (!accept.contains(code)) {
+      if (authPush) {
+        if (RegExp(
+          '403|401|authentication failed|permission .* denied',
+          caseSensitive: false,
+        ).hasMatch(err)) {
+          throw SyncProblem('GitHub 拒绝推送，请检查令牌有效期和博客内容写入权限');
+        }
+        throw SyncProblem('推送未完成，请检查网络、分支权限或远端更新，重新同步后重试');
+      }
       final reason = err
           .trim()
           .split('\n')
@@ -99,54 +140,72 @@ class Workspace {
   Workspace._(this._git, this.data);
   final _Git _git;
   final Directory data;
-  static const _branch = 'blog-admin/workspace';
+  static const _branch = 'workspace';
   static const _main = 'refs/remotes/origin/main';
   static const _draft = 'refs/remotes/origin/drafts';
   late final repo = BlogRepo(
     _git.root,
-    drafts: Directory(p.join(data.path, 'autosave')),
+    drafts: Directory(p.join(data.path, 'drafts')),
   );
   String status = '本地模式';
   List<String> changes = [];
   bool get usesDrafts => File(p.join(data.path, 'sync-drafts')).existsSync();
 
-  static Future<Workspace> open(String root) async {
-    final source = _Git(root);
-    final common = await source.run([
-      'rev-parse',
-      '--path-format=absolute',
-      '--git-common-dir',
-    ]);
-    final data = Directory(p.join(common, 'blog-admin'))
-      ..createSync(recursive: true);
-    final dir = p.join(data.path, 'workspace');
-    if (!File(p.join(dir, '.git')).existsSync()) {
-      final exists = (await source.ref('refs/heads/$_branch')).isNotEmpty;
-      if (exists) throw SyncProblem('已存在 $_branch 分支，请检查工作树位置');
-      final base = await source.ref(_main);
-      await source.run([
-        'worktree',
-        'add',
-        '-b',
-        _branch,
-        dir,
-        base.isEmpty ? 'HEAD' : base,
-      ]);
+  // 首次初始化在临时目录完成。中断或网络失败不会留下半个可用仓库。
+  static Future<Workspace> open(
+    Directory data, {
+    String remote = blogRemote,
+    String? Function()? token,
+  }) async {
+    await data.create(recursive: true);
+    final dir = Directory(p.join(data.path, 'repository'));
+    if (!await dir.exists()) {
+      final tmp = await data.createTemp('clone-');
+      try {
+        final git = _Git(tmp.path);
+        await git.run([
+          'clone',
+          '--no-tags',
+          '--branch',
+          'main',
+          '--',
+          remote,
+          '.',
+        ]);
+        await git.run(['switch', '--no-track', '-c', _branch, 'origin/main']);
+        if (!BlogRepo.isValidRoot(tmp.path)) {
+          throw SyncProblem('远端仓库缺少博客内容或配置');
+        }
+        await Workspace._(git, data)._checkLinks('HEAD');
+        await tmp.rename(dir.path);
+      } finally {
+        if (await tmp.exists()) await tmp.delete(recursive: true);
+      }
     }
-    final ws = Workspace._(_Git(dir), data);
+    if (!Directory(p.join(dir.path, '.git')).existsSync()) {
+      throw SyncProblem('应用仓库不完整，已保留原目录：${dir.path}');
+    }
+    final git = _Git(
+      dir.path,
+      token: remote == blogRemote ? (token ?? () => null) : null,
+    );
+    if (await git.run(['remote', 'get-url', 'origin']) != remote) {
+      throw SyncProblem('应用仓库来源不匹配，已暂停同步');
+    }
+    final ws = Workspace._(git, data);
     await ws._check();
     await ws._checkLinks('HEAD');
-    if (!BlogRepo.isValidRoot(dir)) throw SyncProblem('工作分支缺少博客内容或配置');
+    if (!BlogRepo.isValidRoot(dir.path)) throw SyncProblem('工作分支缺少博客内容或配置');
     return ws;
   }
 
   Future<void> _check() async {
     if (await _git.run(['branch', '--show-current']) != _branch) {
-      throw SyncProblem('应用工作树分支已切换，暂停写入');
+      throw SyncProblem('应用仓库分支已切换，暂停写入');
     }
     if ((await _git.run(['ls-files', '-u'])).isNotEmpty ||
         (await _git.ref('MERGE_HEAD')).isNotEmpty) {
-      throw SyncProblem('工作树有未完成的合并，请先处理');
+      throw SyncProblem('本地仓库有未完成的合并，请先处理');
     }
   }
 
@@ -188,7 +247,7 @@ class Workspace {
       ..._scope,
     ]);
     if ((await _git.run(['diff', '--cached', '--name-only'])).isNotEmpty) {
-      throw SyncProblem('应用工作树已有暂存内容，请检查后重试');
+      throw SyncProblem('应用仓库已有暂存内容，请检查后重试');
     }
     if (changed.isNotEmpty) {
       final files = changed.toSet().toList();
@@ -504,7 +563,9 @@ class Workspace {
   }
 
   Future<void> _link(String head, String remote) async {
-    if (await _git.ref('HEAD') != head) throw SyncProblem('推送完成，但工作树已变化，请重新同步');
+    if (await _git.ref('HEAD') != head) {
+      throw SyncProblem('推送完成，但本地仓库已变化，请重新同步');
+    }
     final commit = await _commit(await _git.ref('HEAD^{tree}'), [
       head,
       remote,

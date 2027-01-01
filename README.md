@@ -1,19 +1,32 @@
 # 博客桌面管理工具
 
-配套站点为 [oioiovo/blog](https://github.com/oioiovo/blog)。工具和博客分开维护。请打开已有的博客 Git 仓库，勿选择工具源码目录。需要支持 `git merge-tree --write-tree` 的 Git 和已配置的 `origin/main`。macOS 首次启动或授权失效时，请选择同时包含 `.git`、`content/posts` 和 `config` 的仓库根目录。远端读写沿用系统 Git 的凭据，应用不保存密码。
+应用管理 [oioiovo/blog](https://github.com/oioiovo/blog) 的文章、图片和站点配置。首次启动需要联网。应用会匿名克隆公开博客，从 `origin/main` 创建本地 `workspace` 分支。之后启动时会复用此仓库，自动拉取并合并更新。离线时可以继续编辑和保存，联网后点击同步重试。
 
-## macOS 的 Git 环境
+## 数据存储
 
-macOS 上相邻目录和 `BLOG_REPO` 仅用作选择器的路径提示。启动时必须恢复有效的目录授权并检查 .git 读写权限。应用保留 App Sandbox，直接检测 Command Line Tools、Xcode 和 Homebrew 安装的 Git。若提示找不到可用 Git，请在终端执行 `xcode-select --install` 完成安装，再重启应用。
+应用在系统应用支持目录下创建 `BlogAdmin`。其中 `repository/` 是独立的 Git 仓库，`drafts/` 保存未提交的自动草稿。最近的已保存版本由本地 Git 历史保留。卸载前请备份尚未上传的内容。
+
+macOS 保留 App Sandbox，默认数据路径为 `~/Library/Containers/com.oioiovo.blogAdmin/Data/Library/Application Support/com.oioiovo.blogAdmin/BlogAdmin/`。无需选择博客目录。旧版外部工作目录不会自动迁移或删除。升级前请先备份未同步的文章和图片。
+
+需要支持 `git merge-tree --write-tree` 的 Git。macOS 会检测 Command Line Tools、Xcode 和 Homebrew 中的 Git。找不到时可在终端运行 `xcode-select --install`。Linux 需安装 libsecret 和系统密钥环服务。
+
+## GitHub 授权
+
+浏览、同步公开内容和本地保存无需授权。上传草稿或发布之前，请在顶部点击「连接 GitHub」。
+
+1. 选择「在 GitHub 创建令牌」，打开 [GitHub 细粒度个人访问令牌页面](https://github.com/settings/personal-access-tokens/new)。
+2. 设置合适的有效期，资源所有者选择 `oioiovo`，仅选择 `blog` 仓库。将 Contents 设为 Read and write。
+3. 将令牌直接粘贴到应用内的隐藏输入框，点击「验证并保存」。应用检查 GitHub 身份和账号的仓库推送权限，实际写入还取决于令牌权限与分支规则。
+
+凭据保存在系统安全存储中。推送时通过子进程环境传入限定仓库的 HTTPS 请求头，不写入 Git 地址、命令参数或仓库配置。点击「GitHub 已连接」可以替换令牌或断开本机连接。若要撤销令牌，请在 GitHub 中删除它。详见 [GitHub 令牌管理文档](https://docs.github.com/en/authentication/keeping-your-account-and-data-secure/managing-your-personal-access-tokens)。
 
 ## 本地写作
 
-首次打开时，应用从已有的 `origin/main` 创建 `blog-admin/workspace` 分支。它使用同一仓库的关联工作树，位于 Git 公共目录下的 `blog-admin/workspace`。没有远端跟踪引用时从当前提交开始。应用不会自动克隆仓库、切换 IDE 的分支或暂存开发目录的修改。开发目录中尚未提交的文章也不会自动导入。
 
-- 输入暂停约 450 毫秒后，文章和 README 的编辑内容会写入 Git 公共目录下的 `blog-admin/autosave`。再次打开同一路径时可恢复。自动草稿仅在这台设备上保存。
-- 使用 ⌘S / Ctrl+S 或保存按钮将当前文章写入工作树并创建本地版本。站点配置使用「保存全部」。新增、删除、移动和上传图片也会记录版本。
+- 输入暂停约 450 毫秒后，文章和 README 的编辑内容会写入 应用数据目录中的 `drafts/`。再次打开同一路径时可恢复。自动草稿仅在这台设备上保存。
+- 使用 ⌘S / Ctrl+S 或保存按钮将当前文章写入仓库并创建本地版本。站点配置使用「保存全部」。新增、删除、移动和上传图片也会记录版本。
 - 「草稿与版本 → 本地版本与恢复」列出近期内容版本。恢复会为全部受管理内容创建一次新提交，保留恢复前的历史。
-- 远端不可用时仍可编辑并保存。重连后点击顶部同步按钮。请勿手动清理应用工作树或在其中切换分支。
+- 远端不可用时仍可编辑并保存。重连后点击顶部同步按钮。请勿手动清理应用仓库或在其中切换分支。
 
 ## 跨设备草稿
 
@@ -25,7 +38,7 @@ macOS 上相邻目录和 `BLOG_REPO` 仅用作选择器的路径提示。启动�
 
 ## 合并和发布
 
-同步先保存本地工作树的内容变化，再获取远端分支。可以快进时直接快进，否则使用 Git 三方合并。遇到冲突时尝试按 Markdown 属性、JSON 字段及具备稳定标识的列表项合并。其余冲突可查看共同版本，选择本地、远端或编辑最终文本。保留两张同名图片时，远端副本使用新名称，完全来自远端的文章会更新标准 Markdown 图片路径。请手动核对双方都修改过的文章引用。
+同步先保存本地仓库的内容变化，再获取远端分支。可以快进时直接快进，否则使用 Git 三方合并。遇到冲突时尝试按 Markdown 属性、JSON 字段及具备稳定标识的列表项合并。其余冲突可查看共同版本，选择本地、远端或编辑最终文本。保留两张同名图片时，远端副本使用新名称，完全来自远端的文章会更新标准 Markdown 图片路径。请手动核对双方都修改过的文章引用。
 
 暂缓处理会取消当次冲突合并，下次同步重新计算，未完成的选择需要重做。同步成功前不能发布。涉及源码的冲突请在外部 Git 工具中检查。
 
@@ -35,7 +48,7 @@ macOS 上相邻目录和 `BLOG_REPO` 仅用作选择器的路径提示。启动�
 
 ## 开发与检查
 
-在 `blog-tool` 仓库根目录执行以下命令。开发时可将 `blog` 与 `blog-tool` 放在同一父目录，也可设置环境变量 `BLOG_REPO` 指向博客根目录。
+在 `blog-tool` 仓库根目录执行以下命令。
 
 ```sh
 flutter pub get

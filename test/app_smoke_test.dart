@@ -14,17 +14,21 @@ void main() {
 
   setUp(() {
     tmp = Directory.systemTemp.createTempSync('blog_admin_test');
-    Directory(p.join(tmp.path, 'content', 'posts', 'notes'))
-        .createSync(recursive: true);
+    Directory(
+      p.join(tmp.path, 'content', 'posts', 'notes'),
+    ).createSync(recursive: true);
     Directory(p.join(tmp.path, 'config')).createSync(recursive: true);
-    File(p.join(tmp.path, 'content', 'README.md'))
-        .writeAsStringSync('# 关于\n\n你好');
-    File(p.join(tmp.path, 'content', 'posts', 'notes', 'hello.md'))
-        .writeAsStringSync(
-          '---\ntitle: Hello World\ndate: 2026-01-02\ndir: android/framework\ntags: ["a"]\n---\n\n## 小标题\n\n正文内容',
-        );
-    File(p.join(tmp.path, 'config', 'site.json'))
-        .writeAsStringSync('{"name":"谌","url":"https://example.com"}');
+    File(
+      p.join(tmp.path, 'content', 'README.md'),
+    ).writeAsStringSync('# 关于\n\n你好');
+    File(
+      p.join(tmp.path, 'content', 'posts', 'notes', 'hello.md'),
+    ).writeAsStringSync(
+      '---\ntitle: Hello World\ndate: 2026-01-02\ndir: android/framework\ntags: ["a"]\n---\n\n## 小标题\n\n正文内容',
+    );
+    File(
+      p.join(tmp.path, 'config', 'site.json'),
+    ).writeAsStringSync('{"name":"谌","url":"https://example.com"}');
     File(
       p.join(tmp.path, 'config', 'projects.json'),
     ).writeAsStringSync('[{"href":"https://github.com/a/b","showStars":true}]');
@@ -90,8 +94,9 @@ void main() {
   testWidgets('按标题筛选、图片插入和收起侧栏时保留编辑状态', (tester) async {
     final dir = Directory(p.join(tmp.path, 'public', 'images'))
       ..createSync(recursive: true);
-    File(p.join(dir.path, 'sample.png'))
-        .writeAsBytesSync(File('assets/icon.png').readAsBytesSync());
+    File(
+      p.join(dir.path, 'sample.png'),
+    ).writeAsBytesSync(File('assets/icon.png').readAsBytesSync());
     await pumpApp(tester);
     await tester.binding.setSurfaceSize(const Size(800, 600));
     await tester.pumpAndSettle();
@@ -116,33 +121,12 @@ void main() {
     await tester.tap(find.text('保存'));
     await tester.pumpAndSettle();
     expect(
-      File(p.join(tmp.path, 'content', 'posts', 'notes', 'hello.md'))
-          .readAsStringSync(),
+      File(
+        p.join(tmp.path, 'content', 'posts', 'notes', 'hello.md'),
+      ).readAsStringSync(),
       contains('/blog/images/sample.png'),
     );
     expect(find.text('已保存到本地'), findsOneWidget);
-  });
-
-  test('从 macOS 应用深层目录定位仓库并给出授权目录', () {
-    final exe = p.join(
-      tmp.path,
-      'blog-tool',
-      'build',
-      'macos',
-      'Build',
-      'Products',
-      'Debug',
-      'Blog Admin.app',
-    );
-    final binary = p.join(exe, 'Contents', 'MacOS', 'Blog Admin');
-    expect(BlogRepo.findRoot(p.dirname(binary)), tmp.path);
-    expect(BlogRepo.buildRootHint(binary), p.join(tmp.path, 'blog'));
-    expect(
-      BlogRepo.buildRootHint(
-        '/Applications/Blog Admin.app/Contents/MacOS/Blog Admin',
-      ),
-      isNull,
-    );
   });
 
   testWidgets('未保存的文章可从自动草稿恢复，保存后清理草稿', (tester) async {
@@ -175,8 +159,9 @@ void main() {
     final moved = File(p.join(tmp.path, 'content', 'posts', 'hello.md'));
     expect(moved.existsSync(), isTrue);
     expect(
-      File(p.join(tmp.path, 'content', 'posts', 'notes', 'hello.md'))
-          .existsSync(),
+      File(
+        p.join(tmp.path, 'content', 'posts', 'notes', 'hello.md'),
+      ).existsSync(),
       isFalse,
     );
     expect(moved.readAsStringSync(), contains('dir: android/framework'));
@@ -184,8 +169,9 @@ void main() {
 
   test('目录改名只同步与旧路径匹配的 dir 字段', () {
     final repo = BlogRepo(tmp.path);
-    File(p.join(tmp.path, 'content', 'posts', 'notes', 'linked.md'))
-        .writeAsStringSync('---\ntitle: Linked\ndir: notes\n---\n\nbody');
+    File(
+      p.join(tmp.path, 'content', 'posts', 'notes', 'linked.md'),
+    ).writeAsStringSync('---\ntitle: Linked\ndir: notes\n---\n\nbody');
 
     repo.renameDir('notes', 'notes2');
 
@@ -215,8 +201,9 @@ void main() {
     await tester.pumpAndSettle();
 
     expect(
-      File(p.join(tmp.path, 'content', 'posts', 'notes', 'new-post.md'))
-          .existsSync(),
+      File(
+        p.join(tmp.path, 'content', 'posts', 'notes', 'new-post.md'),
+      ).existsSync(),
       isTrue,
     );
   });
@@ -236,8 +223,9 @@ void main() {
     await tester.tap(find.text('保存全部'));
     await tester.pumpAndSettle();
 
-    final about = File(p.join(tmp.path, 'config', 'about.json'))
-        .readAsStringSync();
+    final about = File(
+      p.join(tmp.path, 'config', 'about.json'),
+    ).readAsStringSync();
     expect(about, contains('至今'));
     expect(about, contains('hi'));
   });
