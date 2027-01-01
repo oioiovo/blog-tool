@@ -42,6 +42,11 @@ jobs:
           echo "BLOG_VERSION=$version" >> "$GITHUB_ENV"
           echo "ARCHIVE=blog-tool-v$version-${{ matrix.platform }}.zip" >> "$GITHUB_ENV"
 
+      - name: Check native WebView2 bridge
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: ./windows/preview/probe.ps1
+
       - uses: subosito/flutter-action@v2
         with:
           flutter-version: '3.50.3'

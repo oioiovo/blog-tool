@@ -9,3 +9,5 @@ window.chrome.webview.addEventListener('message', async ({ data }) => {
     window.chrome.webview.postMessage(JSON.stringify({ error: String(e.message || e).slice(0, 500) }))
   }
 })
+
+window.blogPreviewReady = true

@@ -20,9 +20,14 @@ static class Renderer {
     static CoreWebView2Controller controller;
     static TaskCompletionSource<string> pending;
 
+    static void Log(string stage) {
+        if (Environment.GetEnvironmentVariable("BLOG_PREVIEW_DIAGNOSTICS") == "1")
+            Console.Error.WriteLine("WebView2: " + stage);
+    }
+
     [STAThread]
     static void Main() {
-        using (var host = new PreviewWindow { ShowInTaskbar = false, Opacity = 0, FormBorderStyle = FormBorderStyle.None }) {
+        using (var host = new PreviewWindow { ShowInTaskbar = false, Opacity = 0.01, FormBorderStyle = FormBorderStyle.None }) {
             host.Shown += async (sender, args) => {
                 try {
                     await Run(host);
@@ -44,7 +49,9 @@ static class Renderer {
             @"..\data\flutter_assets\assets\mermaid"));
         var profile = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),
             "BlogAdmin", "WebView2");
+        Log("creating environment");
         var env = await CoreWebView2Environment.CreateAsync(null, profile, null);
+        Log("creating controller");
         controller = await env.CreateCoreWebView2ControllerAsync(host.Handle);
         controller.Bounds = new Rectangle(0, 0, 1600, 1000);
         controller.IsVisible = true;
@@ -58,17 +65,26 @@ static class Renderer {
         var ready = new TaskCompletionSource<bool>();
         web.NavigationCompleted += (s, e) => ready.TrySetResult(e.IsSuccess);
         web.WebMessageReceived += (s, e) => {
+            Log("message from " + e.Source);
             if (pending != null && e.Source == Page) pending.TrySetResult(e.TryGetWebMessageAsString());
         };
+        Log("navigating");
+        web.ProcessFailed += (s, e) => Log("process failed: " + e.ProcessFailedKind);
         web.Navigate(Page);
         if (!await ready.Task) throw new IOException("无法加载本地预览页面");
+        Log("loaded");
+        var init = await web.ExecuteScriptAsync("typeof window.drawChart + ':' + typeof window.mermaid + ':' + typeof window.blogPreviewReady");
+        Log(init);
+        if (!init.Contains("function:object:boolean")) throw new IOException("预览脚本未加载 " + init);
         using (var reader = new StreamReader(Console.OpenStandardInput(), Encoding.UTF8)) {
             while (true) {
                 string request = await Task.Run(() => reader.ReadLine());
                 if (request == null) return;
                 pending = new TaskCompletionSource<string>(TaskCreationOptions.RunContinuationsAsynchronously);
+                Log("sending request");
                 web.PostWebMessageAsJson(request);
                 var reply = await pending.Task;
+                Log("received dimensions");
                 pending = null;
                 var size = Json.Deserialize<Dictionary<string, object>>(reply);
                 if (size.ContainsKey("error")) {
@@ -82,6 +98,7 @@ static class Renderer {
                 var options = new { format = "png", captureBeyondViewport = true,
                     clip = new { x = 0, y = 0, width, height, scale } };
                 string result = await web.CallDevToolsProtocolMethodAsync("Page.captureScreenshot", Json.Serialize(options));
+                Log("snapshot ready");
                 Output.WriteLine(result);
             }
         }
