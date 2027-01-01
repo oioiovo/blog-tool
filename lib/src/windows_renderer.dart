@@ -27,7 +27,11 @@ class WindowsRenderer {
     if (_worker == null) {
       final process = await Process.start(executable, const []);
       _worker = process;
-      unawaited(process.stderr.drain<void>());
+      if (Platform.environment["BLOG_PREVIEW_DIAGNOSTICS"] == "1") {
+        process.stderr.transform(utf8.decoder).listen(stderr.write);
+      } else {
+        unawaited(process.stderr.drain<void>());
+      }
       _lines = StreamIterator(
         process.stdout.transform(utf8.decoder).transform(const LineSplitter()),
       );

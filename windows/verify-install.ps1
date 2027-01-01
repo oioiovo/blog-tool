@@ -10,7 +10,9 @@ function Install-BlogTool {
 Install-BlogTool
 $exe = Join-Path $dir 'blog_admin.exe'
 if (!(Test-Path $exe)) { throw 'Missing installed executable' }
+$env:BLOG_PREVIEW_DIAGNOSTICS = "1"
 dart windows/preview/check.dart "$dir\preview\BlogPreview.exe"
+Remove-Item Env:BLOG_PREVIEW_DIAGNOSTICS
 if ($LASTEXITCODE -ne 0) { throw 'Renderer integration failed' }
 
 Add-Type -AssemblyName System.Drawing

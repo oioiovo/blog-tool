@@ -23,12 +23,18 @@ $start.RedirectStandardOutput = $true
 $start.Environment['BLOG_PREVIEW_DIAGNOSTICS'] = '1'
 $child = [Diagnostics.Process]::Start($start)
 try {
-  $child.StandardInput.WriteLine('{"source":"flowchart LR\nA --> B","svg":false,"dark":false}')
-  $line = $child.StandardOutput.ReadLineAsync()
-  if (!$line.Wait(30000)) { throw 'No WebView2 reply' }
-  $reply = $line.Result | ConvertFrom-Json
-  if (!$reply.data) { throw "Preview error: $($reply.error)" }
-  Write-Host "PNG base64 length $($reply.data.Length)"
+  foreach ($request in @(
+    '{"source":"flowchart LR\nA[中文] --> B","svg":false,"dark":false}',
+    '{"source":"sequenceDiagram\nAlice->>Bob: Hello","svg":false,"dark":true}',
+    '{"source":"flowchart TB\nFirst --> Second","svg":false,"dark":false}'
+  )) {
+    $child.StandardInput.WriteLine($request)
+    $line = $child.StandardOutput.ReadLineAsync()
+    if (!$line.Wait(18000)) { throw 'No WebView2 reply' }
+    $reply = $line.Result | ConvertFrom-Json
+    if (!$reply.data) { throw "Preview error: $($reply.error)" }
+    Write-Host "PNG base64 length $($reply.data.Length)"
+  }
 } finally {
   $child.StandardInput.Close()
   if (!$child.WaitForExit(5000)) { $child.Kill() }

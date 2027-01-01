@@ -66,7 +66,10 @@ static class Renderer {
         web.NavigationCompleted += (s, e) => ready.TrySetResult(e.IsSuccess);
         web.WebMessageReceived += (s, e) => {
             Log("message from " + e.Source);
-            if (pending != null && e.Source == Page) pending.TrySetResult(e.TryGetWebMessageAsString());
+            if (pending == null || e.Source != Page) return;
+            var message = e.TryGetWebMessageAsString();
+            if (message.StartsWith("stage:")) Log(message);
+            else pending.TrySetResult(message);
         };
         Log("navigating");
         web.ProcessFailed += (s, e) => Log("process failed: " + e.ProcessFailedKind);
@@ -78,6 +81,7 @@ static class Renderer {
         if (!init.Contains("function:object:boolean")) throw new IOException("预览脚本未加载 " + init);
         using (var reader = new StreamReader(Console.OpenStandardInput(), Encoding.UTF8)) {
             while (true) {
+                Log("waiting for input");
                 string request = await Task.Run(() => reader.ReadLine());
                 if (request == null) return;
                 pending = new TaskCompletionSource<string>(TaskCreationOptions.RunContinuationsAsynchronously);
@@ -100,6 +104,7 @@ static class Renderer {
                 string result = await web.CallDevToolsProtocolMethodAsync("Page.captureScreenshot", Json.Serialize(options));
                 Log("snapshot ready");
                 Output.WriteLine(result);
+                Log("reply written");
             }
         }
     }
