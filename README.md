@@ -2,6 +2,14 @@
 
 应用管理 [oioiovo/blog](https://github.com/oioiovo/blog) 的文章、图片和站点配置。首次启动需要联网。应用会匿名克隆公开博客，从 `origin/main` 创建本地 `workspace` 分支。之后启动时会复用此仓库，自动拉取并合并更新。离线时可以继续编辑和保存，联网后点击同步重试。
 
+## Windows 安装
+
+在 [Releases](https://github.com/oioiovo/blog-tool/releases) 下载 Windows x64 的 `setup.exe`。默认安装在当前用户目录，支持覆盖安装、开始菜单快捷方式和卸载。卸载会保留应用数据。使用便携版时，请将 ZIP 完整解压到单独的目录，保留所有 DLL、`data` 和 `preview` 子目录。
+
+- 安装包和 ZIP 均随附 Visual C++ 运行库。安装程序在缺少 [WebView2 Runtime](https://developer.microsoft.com/microsoft-edge/webview2/) 时会调用微软引导程序联网安装。使用 ZIP 时需自行确保系统有该运行时。
+- 请安装 [Git for Windows](https://git-scm.com/downloads/win)。启动时依次检查 PATH、系统安装位置和当前用户安装位置，验证 Git 能运行且支持所需的 merge-tree 参数。安装后可点击「重试」。若变更了 PATH，请重新打开应用。
+- 应用数据通常位于 `%APPDATA%\com.oioiovo\blog_admin\BlogAdmin`。首次运行会从 GitHub 克隆博客。图表预览本身无需联网。
+
 ## 数据存储
 
 应用在系统应用支持目录下创建 `BlogAdmin`。其中 `repository/` 是独立的 Git 仓库，`drafts/` 保存未提交的自动草稿。最近的已保存版本由本地 Git 历史保留。卸载前请备份尚未上传的内容。
@@ -16,9 +24,9 @@ macOS 保留 App Sandbox，默认数据路径为 `~/Library/Containers/com.oioio
 
 ## Markdown 预览
 
-macOS 的分屏和预览模式支持 Mermaid 围栏代码块。点击图表可放大，滚轮或双指缩放，拖动查看局部，按 Esc 关闭。语法错误时保留源码并显示诊断。其他平台暂时仅显示图表源码。
+macOS 和 Windows 的分屏和预览模式支持 Mermaid 围栏代码块和本地 SVG。点击图表可放大，滚轮或双指缩放，拖动查看局部，按 Esc 关闭。语法错误时保留源码并显示诊断。其他平台暂时仅显示图表源码。
 
-内置 Mermaid 12.2.0 的浏览器发行文件和 MIT 许可证位于 `assets/mermaid/`。图表由本机 WebKit 离线生成，不会上传到渲染服务。升级时同步替换 npm 包中的 `dist/mermaid.min.js` 和 `LICENSE`。修改原生桥接代码或引擎后请重新构建应用。
+内置 Mermaid 12.2.0 的浏览器发行文件和 MIT 许可证位于 `assets/mermaid/`。图表由 macOS WebKit 或 Windows WebView2 离线生成，不会上传到渲染服务。升级时同步替换 npm 包中的 `dist/mermaid.min.js` 和 `LICENSE`。修改原生桥接代码或引擎后请重新构建应用。
 
 ## 窗口与主题
 
@@ -85,17 +93,19 @@ flutter test
 
 同步测试使用临时本地裸仓库和两个客户端，不向真实的 GitHub 仓库推送。
 
+Windows x64 构建需要 Visual Studio C++ 桌面工具和 .NET Framework 4.8。CMake 下载并校验 WebView2 SDK，编译独立的预览程序。CI 使用 Inno Setup 6 制作安装包。原生验收脚本仅在全新的 GitHub 托管运行器执行，检查安装、中文路径、实际 WebView2 渲染、非法输入恢复、覆盖安装、匿名克隆、重启同步和卸载后数据保留。验收文章仅写入运行器的本地副本。
+
 ## 自动构建与发布
 
 [下载最新版本](https://github.com/oioiovo/blog-tool/releases/latest) · [查看构建记录](https://github.com/oioiovo/blog-tool/actions/workflows/build-desktop.yml)
 
 推送到 main、向 main 提交 PR 或手动运行 Build Desktop App，都会在 Windows 和 macOS 上执行检查、测试并打包。临时产物保留 14 天。Windows x64 请完整解压后运行 `blog_admin.exe`。macOS 通用包内含 `Blog Admin.app`，支持 Apple 芯片和 Intel。当前未配置 Windows 发行商签名和 Apple Developer ID 签名、公证。
 
-发布正式版时，先更新 `pubspec.yaml` 中的版本号及构建号，提交并推送。确认 CI 通过后，给对应提交推送匹配的版本标签。例如版本 `1.0.0+1` 对应 `v1.0.0`。
+发布正式版时，先更新 `pubspec.yaml` 中的版本号及构建号，提交并推送。确认 CI 通过后，给对应提交推送匹配的版本标签。例如版本 `1.0.1+2` 对应 `v1.0.1`。
 
 ```sh
-git tag -a v1.0.0 -m 'Blog Tool v1.0.0'
-git push origin v1.0.0
+git tag -a v1.0.1 -m 'Blog Tool v1.0.1'
+git push origin v1.0.1
 ```
 
-标签触发的双平台构建都成功后，工作流校验两个 ZIP 并创建 GitHub Release，附带 SHA256SUMS.txt。发布使用仓库内置 GITHUB_TOKEN，无需配置个人令牌。博客网站仍由博客仓库单独部署。
+标签触发的双平台构建都成功后，工作流校验两个 ZIP 和安装包并创建 GitHub Release，附带 SHA256SUMS.txt。发布使用仓库内置 GITHUB_TOKEN，无需配置个人令牌。博客网站仍由博客仓库单独部署。

@@ -17,12 +17,14 @@ if(NOT EXISTS "${core}")
   endif()
 endif()
 set(helper "${CMAKE_CURRENT_BINARY_DIR}/BlogPreview.exe")
+configure_file(Renderer.cs Renderer.cs COPYONLY)
 add_custom_command(OUTPUT "${helper}"
   COMMAND "$ENV{WINDIR}/Microsoft.NET/Framework64/v4.0.30319/csc.exe"
     /nologo /target:winexe /platform:x64 /optimize+ /codepage:65001
     /reference:System.Web.Extensions.dll "/reference:${core}" "/out:${helper}"
-    "${CMAKE_CURRENT_SOURCE_DIR}/Renderer.cs"
-  DEPENDS Renderer.cs "${core}" VERBATIM)
+    Renderer.cs
+  WORKING_DIRECTORY "${CMAKE_CURRENT_BINARY_DIR}"
+  DEPENDS "${CMAKE_CURRENT_BINARY_DIR}/Renderer.cs" "${core}" VERBATIM)
 add_custom_target(blog_preview DEPENDS "${helper}")
 add_dependencies(${BINARY_NAME} blog_preview)
 install(FILES "${helper}" "${core}" "${sdk}/runtimes/win-x64/native/WebView2Loader.dll"

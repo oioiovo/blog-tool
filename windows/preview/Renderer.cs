@@ -9,6 +9,10 @@ using System.Windows.Forms;
 using Microsoft.Web.WebView2.Core;
 
 // One local page, one outstanding request. Data is never interpolated into scripts.
+sealed class PreviewWindow : Form {
+    protected override bool ShowWithoutActivation { get { return true; } }
+}
+
 static class Renderer {
     const string Page = "https://preview.invalid/windows.html";
     static readonly JavaScriptSerializer Json = new JavaScriptSerializer { MaxJsonLength = 33554432 };
@@ -18,7 +22,7 @@ static class Renderer {
 
     [STAThread]
     static void Main() {
-        using (var host = new Form { ShowInTaskbar = false, Opacity = 0, FormBorderStyle = FormBorderStyle.None }) {
+        using (var host = new PreviewWindow { ShowInTaskbar = false, Opacity = 0, FormBorderStyle = FormBorderStyle.None }) {
             host.Shown += async (sender, args) => {
                 try {
                     await Run(host);
