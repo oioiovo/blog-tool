@@ -1,4 +1,3 @@
-import 'dart:convert';
 import 'dart:io';
 
 import '../../lib/src/windows_renderer.dart';
@@ -11,17 +10,8 @@ Future<void> main(List<String> args) async {
     'sequenceDiagram\nAlice->>Bob: Hello',
     dark: true,
   );
-  final svg = renderer.render(
-    base64Encode(
-      utf8.encode(
-        '<svg xmlns="http://www.w3.org/2000/svg" width="120" height="60"><rect width="60" height="60" fill="red"/><rect x="60" width="60" height="60" fill="blue"/></svg>',
-      ),
-    ),
-    svg: true,
-  );
   await File('light.png').writeAsBytes(await light);
   await File('dark.png').writeAsBytes(await dark);
-  await File('svg.png').writeAsBytes(await svg);
   try {
     await renderer.render('flowchart LR\nA --> [');
     throw StateError('Malformed diagram unexpectedly rendered');

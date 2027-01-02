@@ -6,7 +6,6 @@ final class MermaidRenderer: NSObject, WKNavigationDelegate {
   typealias Reply = (Result<Data, Error>) -> Void
   private struct Job {
     let source: String
-    let svg: Bool
     let dark: Bool
     let reply: Reply
   }
@@ -21,8 +20,8 @@ final class MermaidRenderer: NSObject, WKNavigationDelegate {
     self.assets = assets
   }
 
-  func render(_ source: String, dark: Bool, svg: Bool = false, reply: @escaping Reply) {
-    pending.append(Job(source: source, svg: svg, dark: dark, reply: reply))
+  func render(_ source: String, dark: Bool, reply: @escaping Reply) {
+    pending.append(Job(source: source, dark: dark, reply: reply))
     next()
   }
 
@@ -73,7 +72,7 @@ final class MermaidRenderer: NSObject, WKNavigationDelegate {
   private func draw() {
     guard let job = current, let web = view else { return }
     let ticket = generation
-    web.callAsyncJavaScript(job.svg ? "return await drawSvg(source)" : "return await drawChart(source, dark)",
+    web.callAsyncJavaScript("return await drawChart(source, dark)",
       arguments: ["source": job.source, "dark": job.dark], in: nil, in: .page
     ) { [weak self] result in
       guard let self = self, self.generation == ticket, self.view === web else { return }

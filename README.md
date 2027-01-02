@@ -24,9 +24,11 @@ macOS 保留 App Sandbox，默认数据路径为 `~/Library/Containers/com.oioio
 
 ## Markdown 预览
 
-macOS 和 Windows 的分屏和预览模式支持 Mermaid 围栏代码块和本地 SVG。点击图表可放大，滚轮或双指缩放，拖动查看局部，按 Esc 关闭。语法错误时保留源码并显示诊断。其他平台暂时仅显示图表源码。
+本地 SVG 通过 flutter_svg 直接绘制，文章、图片库和放大预览共用同一个图片组件。带有 HTML foreignObject 的复杂 SVG 可能缺少文字，建议使用 Mermaid 源码。
 
-内置 Mermaid 12.2.0 的浏览器发行文件和 MIT 许可证位于 `assets/mermaid/`。图表由 macOS WebKit 或 Windows WebView2 离线生成，不会上传到渲染服务。升级时同步替换 npm 包中的 `dist/mermaid.min.js` 和 `LICENSE`。修改原生桥接代码或引擎后请重新构建应用。
+macOS 和 Windows 的分屏和预览模式支持 Mermaid 围栏代码块。点击图表可放大，滚轮或双指缩放，拖动查看局部，按 Esc 关闭。语法错误时保留源码并显示诊断。其他平台暂时仅显示图表源码。
+
+内置 Mermaid 12.2.0 的浏览器发行文件和 MIT 许可证位于 `assets/mermaid/`。Mermaid 图表由 macOS WebKit 或 Windows WebView2 离线生成，不会上传到渲染服务。升级时同步替换 npm 包中的 `dist/mermaid.min.js` 和 `LICENSE`。修改原生桥接代码或引擎后请重新构建应用。
 
 ## 窗口与主题
 

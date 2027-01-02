@@ -24,9 +24,9 @@ $start.Environment['BLOG_PREVIEW_DIAGNOSTICS'] = '1'
 $child = [Diagnostics.Process]::Start($start)
 try {
   foreach ($request in @(
-    '{"source":"flowchart LR\nA[中文] --> B","svg":false,"dark":false}',
-    '{"source":"sequenceDiagram\nAlice->>Bob: Hello","svg":false,"dark":true}',
-    '{"source":"flowchart TB\nFirst --> Second","svg":false,"dark":false}'
+    '{"source":"flowchart LR\nA[中文] --> B","dark":false}',
+    '{"source":"sequenceDiagram\nAlice->>Bob: Hello","dark":true}',
+    '{"source":"flowchart TB\nFirst --> Second","dark":false}'
   )) {
     $child.StandardInput.WriteLine($request)
     $line = $child.StandardOutput.ReadLineAsync()

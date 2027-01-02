@@ -1,10 +1,8 @@
-import 'dart:io';
-
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:path/path.dart' as p;
 
-import 'preview_blocks.dart';
+import 'local_image.dart';
 import 'repo.dart';
 import 'ui.dart';
 
@@ -193,20 +191,7 @@ class _Picture extends StatelessWidget {
       color: context.tone.mutedFg,
     );
     if (path == null) return error;
-    if (path.toLowerCase().endsWith('.svg')) {
-      return SvgPreview(
-        path,
-        key: ValueKey((path, File(path).statSync().modified)),
-        fit: BoxFit.contain,
-        thumbnail: thumbnail,
-      );
-    }
-    return Image.file(
-      File(path),
-      fit: BoxFit.contain,
-      cacheWidth: thumbnail ? 132 : null,
-      errorBuilder: (_, _, _) => error,
-    );
+    return LocalImage(path, error: error, thumbnail: thumbnail);
   }
 }
 

@@ -1,14 +1,13 @@
 import 'dart:async';
-import 'dart:convert';
 import 'dart:io';
 
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_markdown/flutter_markdown.dart';
 import 'package:markdown/markdown.dart' as md;
-
 import 'package:path/path.dart' as p;
 
+import 'local_image.dart';
 import 'ui.dart';
 import 'windows_renderer.dart';
 
@@ -19,18 +18,13 @@ final _windowsRenderer = WindowsRenderer(
 @visibleForTesting
 bool usePlatformChannel = !Platform.isWindows;
 
-Future<Uint8List?> _render(
-  String source, {
-  bool svg = false,
-  bool dark = false,
-}) {
+Future<Uint8List?> _renderMermaid(String source, {bool dark = false}) {
   if (!usePlatformChannel) {
-    return _windowsRenderer.render(source, svg: svg, dark: dark);
+    return _windowsRenderer.render(source, dark: dark);
   }
-  return const MethodChannel('blog_admin/mermaid').invokeMethod<Uint8List>(
-    svg ? 'renderSvg' : 'render',
-    {'source': source, 'dark': dark},
-  );
+  return const MethodChannel(
+    'blog_admin/mermaid',
+  ).invokeMethod<Uint8List>('render', {'source': source, 'dark': dark});
 }
 
 /// Decorate parsed blocks without rewriting the editable Markdown or code.
@@ -147,7 +141,7 @@ class _MermaidChartState extends State<MermaidChart> {
     }
     _debounce = Timer(const Duration(milliseconds: 280), () async {
       try {
-        final bytes = await _render(key.$1, dark: key.$2);
+        final bytes = await _renderMermaid(key.$1, dark: key.$2);
         if (bytes == null) throw const FormatException('图表为空');
         if (!mounted || key != _key) return;
         _cache[key] = bytes;
@@ -196,117 +190,14 @@ class _MermaidChartState extends State<MermaidChart> {
         ),
       );
     }
-    return ZoomableDiagram(bytes);
-  }
-}
-
-class ZoomableDiagram extends StatelessWidget {
-  const ZoomableDiagram(this.bytes, {super.key});
-  final Uint8List bytes;
-
-  @override
-  Widget build(BuildContext context) {
-    return Tooltip(
-      message: '放大图表',
-      child: MouseRegion(
-        cursor: SystemMouseCursors.zoomIn,
-        child: GestureDetector(
-          behavior: HitTestBehavior.opaque,
-          onTap: () => showDialog<void>(
-            context: context,
-            builder: (context) => Dialog(
-              insetPadding: const EdgeInsets.all(20),
-              backgroundColor: context.tone.card,
-              child: Stack(
-                fit: StackFit.expand,
-                children: [
-                  InteractiveViewer(
-                    maxScale: 8,
-                    child: Image.memory(bytes, fit: BoxFit.contain),
-                  ),
-                  Positioned(
-                    right: 6,
-                    top: 6,
-                    child: IconButton(
-                      tooltip: '关闭图表',
-                      icon: const Icon(Icons.close),
-                      onPressed: () => Navigator.pop(context),
-                    ),
-                  ),
-                ],
-              ),
-            ),
-          ),
-          child: Image.memory(
-            bytes,
-            fit: BoxFit.scaleDown,
-            scale: 2,
-            filterQuality: FilterQuality.medium,
-          ),
-        ),
+    return ZoomableImage(
+      Image.memory(
+        bytes,
+        fit: BoxFit.scaleDown,
+        scale: 2,
+        filterQuality: FilterQuality.medium,
       ),
+      expanded: Image.memory(bytes, fit: BoxFit.contain),
     );
   }
-}
-
-class SvgPreview extends StatefulWidget {
-  const SvgPreview(this.path, {super.key, this.fit, this.thumbnail = false});
-  final BoxFit? fit;
-  final bool thumbnail;
-  final String path;
-
-  @override
-  State<SvgPreview> createState() => _SvgPreviewState();
-}
-
-class _SvgPreviewState extends State<SvgPreview> {
-  late Future<Uint8List?> _bytes;
-
-  Future<Uint8List?> _load() async {
-    final source = await File(widget.path).readAsBytes();
-    return _render(base64Encode(source), svg: true);
-  }
-
-  @override
-  void initState() {
-    super.initState();
-    _bytes = _load();
-  }
-
-  @override
-  void didUpdateWidget(SvgPreview oldWidget) {
-    super.didUpdateWidget(oldWidget);
-    if (oldWidget.path != widget.path) _bytes = _load();
-  }
-
-  @override
-  Widget build(BuildContext context) => FutureBuilder<Uint8List?>(
-    future: _bytes,
-    builder: (context, snapshot) {
-      if (snapshot.connectionState != ConnectionState.done) {
-        return const SizedBox.square(
-          dimension: 18,
-          child: CircularProgressIndicator(strokeWidth: 2),
-        );
-      }
-      final bytes = snapshot.data;
-      if (bytes == null) {
-        if (widget.thumbnail) {
-          return const Icon(Icons.broken_image_outlined, size: 18);
-        }
-        return Text(
-          '无法渲染 SVG：${p.basename(widget.path)}\n${snapshot.error ?? ''}',
-          style: mono(color: context.tone.danger),
-        );
-      }
-      if (widget.fit != null) {
-        return Image.memory(
-          bytes,
-          fit: widget.fit,
-          cacheWidth: widget.thumbnail ? 132 : null,
-        );
-      }
-      return ZoomableDiagram(bytes);
-    },
-  );
 }

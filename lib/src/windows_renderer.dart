@@ -10,17 +10,13 @@ class WindowsRenderer {
   final String executable;
   Future<void> _queue = Future.value();
 
-  Future<Uint8List> render(
-    String source, {
-    bool svg = false,
-    bool dark = false,
-  }) {
-    final next = _queue.then((_) => _request(source, svg, dark));
+  Future<Uint8List> render(String source, {bool dark = false}) {
+    final next = _queue.then((_) => _request(source, dark));
     _queue = next.then<void>((_) {}, onError: (Object _) {});
     return next;
   }
 
-  Future<Uint8List> _request(String source, bool svg, bool dark) async {
+  Future<Uint8List> _request(String source, bool dark) async {
     final process = await Process.start(executable, const []);
     final timer = Timer(const Duration(seconds: 30), () => process.kill());
     try {
@@ -28,9 +24,7 @@ class WindowsRenderer {
       final errors = process.stderr
           .transform(const Utf8Decoder(allowMalformed: true))
           .join();
-      process.stdin.writeln(
-        jsonEncode({'source': source, 'svg': svg, 'dark': dark}),
-      );
+      process.stdin.writeln(jsonEncode({'source': source, 'dark': dark}));
       await process.stdin.close();
       final status = await process.exitCode;
       final reply = await output;

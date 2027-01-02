@@ -16,12 +16,12 @@ class MainFlutterWindow: NSWindow {
       .appendingPathComponent("App.framework/Resources/flutter_assets/assets/mermaid")
     let renderer = MermaidRenderer(assets: assets)
     channel.setMethodCallHandler { call, result in
-      guard ["render", "renderSvg"].contains(call.method), let args = call.arguments as? [String: Any],
+      guard call.method == "render", let args = call.arguments as? [String: Any],
             let source = args["source"] as? String, let dark = args["dark"] as? Bool else {
         result(FlutterMethodNotImplemented)
         return
       }
-      renderer.render(source, dark: dark, svg: call.method == "renderSvg") { response in
+      renderer.render(source, dark: dark) { response in
         switch response {
         case .success(let data):
           result(FlutterStandardTypedData(bytes: data))

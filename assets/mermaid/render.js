@@ -45,20 +45,3 @@ async function drawChart(source, dark) {
     return String(error.message || error).slice(0, 500)
   }
 }
-
-// Keep repository SVGs in an image context: no inline DOM, scripts or external fetches.
-async function drawSvg(source) {
-  const image = new Image()
-  image.src = 'data:image/svg+xml;base64,' + source
-  await image.decode()
-  const w = image.naturalWidth
-  const h = image.naturalHeight
-  if (!w || !h) return 'SVG 尺寸无效'
-  const scale = Math.min(1600 / w, 3000 / h, 1)
-  image.width = Math.ceil(w * scale)
-  image.height = Math.ceil(h * scale)
-  image.style.display = 'block'
-  document.body.style.background = '#ffffff'
-  document.getElementById('chart').replaceChildren(image)
-  return [image.width, image.height]
-}

@@ -2,7 +2,7 @@ mermaid.initialize({ startOnLoad: false, securityLevel: 'strict' })
 window.chrome.webview.addEventListener('message', async ({ data }) => {
   try {
     window.chrome.webview.postMessage('stage:rendering')
-    const size = data.svg ? await drawSvg(data.source) : await drawChart(data.source, data.dark)
+    const size = await drawChart(data.source, data.dark)
     if (!Array.isArray(size)) throw new Error(size)
     window.chrome.webview.postMessage('stage:rendered')
     await document.fonts.ready

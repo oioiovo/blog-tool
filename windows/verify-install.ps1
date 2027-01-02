@@ -16,7 +16,7 @@ Remove-Item Env:BLOG_PREVIEW_DIAGNOSTICS
 if ($LASTEXITCODE -ne 0) { throw 'Renderer integration failed' }
 
 Add-Type -AssemblyName System.Drawing
-foreach ($name in 'light','dark','recovered','svg') {
+foreach ($name in 'light','dark','recovered') {
   $bmp = [Drawing.Bitmap]::new((Resolve-Path "$name.png").Path)
   try {
     $colors = [Collections.Generic.HashSet[int]]::new()
@@ -24,11 +24,7 @@ foreach ($name in 'light','dark','recovered','svg') {
       for ($y=0; $y -lt $bmp.Height; $y+=2) { [void]$colors.Add($bmp.GetPixel($x,$y).ToArgb()) }
     }
     Write-Host "$name $($bmp.Width)x$($bmp.Height) $($colors.Count) colors"
-    if ($name -eq 'svg') {
-      if ($bmp.GetPixel(10,10).R -lt 220 -or $bmp.GetPixel($bmp.Width-10,10).B -lt 220 -or $colors.Count -lt 2) {
-        throw 'SVG did not render red and blue panels'
-      }
-    } elseif ($colors.Count -lt 8) { throw "Empty chart: $name" }
+    if ($colors.Count -lt 8) { throw "Empty chart: $name" }
   } finally { $bmp.Dispose() }
 }
 

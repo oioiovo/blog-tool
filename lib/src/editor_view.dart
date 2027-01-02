@@ -12,6 +12,7 @@ import 'doc.dart';
 import 'tag_editor.dart';
 import 'outline.dart';
 import 'preview_blocks.dart';
+import 'local_image.dart';
 import 'repo.dart';
 import 'ui.dart';
 
@@ -894,16 +895,9 @@ class EditorViewState extends State<EditorView> {
     if (localPath != null) {
       return ConstrainedBox(
         constraints: const BoxConstraints(maxWidth: 660),
-        child: localPath.toLowerCase().endsWith('.svg')
-            ? SvgPreview(
-                localPath,
-                key: ValueKey((localPath, File(localPath).statSync().modified)),
-              )
-            : Image.file(
-                File(localPath),
-                fit: BoxFit.contain,
-                errorBuilder: (_, _, _) => _missingImage(ref, reason: '图片解码失败'),
-              ),
+        child: ZoomableImage(
+          LocalImage(localPath, error: _missingImage(ref, reason: '图片解码失败')),
+        ),
       );
     }
     if (ref.startsWith('http://') || ref.startsWith('https://')) {
