@@ -28,6 +28,15 @@ class PostDoc {
   String get slug => (meta['slug'] ?? '').isEmpty
       ? fileSlug.toLowerCase().replaceAll(RegExp(r'\s+'), '-')
       : meta['slug']!;
+  bool get hidden => meta['hidden']?.trim().toLowerCase() == 'true';
+  set hidden(bool value) {
+    if (value) {
+      meta['hidden'] = 'true';
+    } else {
+      meta.remove('hidden');
+    }
+  }
+
   String get date => meta['date'] ?? '';
   List<String> get tags => parseTags(meta['tags']);
 
@@ -81,6 +90,7 @@ class PostBrief {
     required this.title,
     required this.date,
     required this.slug,
+    this.hidden = false,
   });
 
   final String dir;
@@ -88,6 +98,7 @@ class PostBrief {
   final String title;
   final String date;
   final String slug;
+  final bool hidden;
 }
 
 class ParsedDoc {

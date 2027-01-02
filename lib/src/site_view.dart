@@ -538,7 +538,7 @@ class SiteViewState extends State<SiteView> {
             border: Border.all(color: context.tone.border),
             borderRadius: BorderRadius.circular(6),
           ),
-          child: Text(label, style: mono(size: 12, color: context.tone.fg)),
+          child: Text(label, style: sans(size: 12, color: context.tone.fg)),
         ),
       ),
     );
@@ -567,7 +567,7 @@ class SiteViewState extends State<SiteView> {
       borderRadius: BorderRadius.circular(4),
       child: Padding(
         padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 6),
-        child: Text('×', style: mono(size: 15, color: context.tone.danger)),
+        child: Text('×', style: sans(size: 15, color: context.tone.danger)),
       ),
     );
   }
@@ -585,7 +585,7 @@ class SiteViewState extends State<SiteView> {
           Expanded(
             child: TextField(
               controller: row.href,
-              style: mono(size: 12.5),
+              style: sans(size: 12.5),
               decoration: const InputDecoration(
                 hintText: 'https://github.com/user/repo',
               ),
@@ -604,7 +604,7 @@ class SiteViewState extends State<SiteView> {
                 ),
                 Text(
                   '显示 Star',
-                  style: mono(size: 11, color: context.tone.mutedFg),
+                  style: sans(size: 11, color: context.tone.mutedFg),
                 ),
               ],
             ),
@@ -629,7 +629,7 @@ class SiteViewState extends State<SiteView> {
             width: 140,
             child: TextField(
               controller: row.group,
-              style: mono(size: 12.5),
+              style: sans(size: 12.5),
               decoration: const InputDecoration(hintText: '分组'),
             ),
           ),
@@ -637,7 +637,7 @@ class SiteViewState extends State<SiteView> {
           Expanded(
             child: TextField(
               controller: row.items,
-              style: mono(size: 12.5),
+              style: sans(size: 12.5),
               decoration: const InputDecoration(hintText: '内容'),
             ),
           ),
@@ -674,7 +674,7 @@ class SiteViewState extends State<SiteView> {
                   child: TextField(
                     controller: field,
                     enabled: pos == 0 || !row.present,
-                    style: mono(size: 12.5),
+                    style: sans(size: 12.5),
                     decoration: InputDecoration(
                       hintText: pos == 0 ? '2022-07' : '2026-09',
                     ),

@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'package:blog_admin/src/preview_blocks.dart';
 import 'package:blog_admin/src/ui.dart';
 import 'package:flutter/material.dart';
@@ -79,5 +80,52 @@ void main() {
     await t.pumpAndSettle();
     await t.pump(const Duration(milliseconds: 350));
     expect(requests, ['graph LR; A-->B:false', 'graph LR; A-->B:true']);
+  });
+
+  testWidgets('并发图表去重，失败可重试，返回浅色主题命中缓存', (t) async {
+    const channel = MethodChannel('blog_admin/mermaid');
+    final messenger = t.binding.defaultBinaryMessenger;
+    final icon = await rootBundle.load('assets/icon.png');
+    var calls = 0;
+    final pending = Completer<void>();
+    messenger.setMockMethodCallHandler(channel, (call) async {
+      calls++;
+      if (calls == 1) {
+        await pending.future;
+        throw PlatformException(code: 'invalid', message: '重试测试');
+      }
+      return icon.buffer.asUint8List();
+    });
+    addTearDown(() => messenger.setMockMethodCallHandler(channel, null));
+    Future<void> show(Brightness theme) async {
+      await t.pumpWidget(
+        MaterialApp(
+          theme: buildTheme(brightness: theme),
+          themeAnimationDuration: Duration.zero,
+          home: const Scaffold(
+            body: Column(
+              children: [
+                Expanded(child: MermaidChart('graph TD; unique-->dedup')),
+                Expanded(child: MermaidChart('graph TD; unique-->dedup')),
+              ],
+            ),
+          ),
+        ),
+      );
+      await t.pump(const Duration(milliseconds: 350));
+      await t.pump();
+    }
+
+    await show(Brightness.light);
+    expect(calls, 1);
+    pending.complete();
+    await t.pumpAndSettle();
+    await t.pumpWidget(const SizedBox());
+    await show(Brightness.light);
+    expect(calls, 2);
+    await show(Brightness.dark);
+    expect(calls, 3);
+    await show(Brightness.light);
+    expect(calls, 3);
   });
 }

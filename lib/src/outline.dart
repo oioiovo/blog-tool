@@ -57,7 +57,7 @@ Future<int?> showOutline(BuildContext context, String source) {
                     ),
                     leading: Text(
                       'H${h.level}',
-                      style: mono(size: 11, color: context.tone.primary),
+                      style: sans(size: 11, color: context.tone.primary),
                     ),
                     minLeadingWidth: 20,
                     horizontalTitleGap: 8,

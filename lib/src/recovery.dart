@@ -44,7 +44,7 @@ Future<bool> openBin(BuildContext context, BlogRepo repo) async {
                             '${category.isEmpty ? '根目录' : category} · ${item.time.toString().substring(0, 16)}\n${item.slug}.md',
                             maxLines: 2,
                             overflow: TextOverflow.ellipsis,
-                            style: mono(size: 11),
+                            style: sans(size: 11),
                           ),
                           trailing: Wrap(
                             children: [

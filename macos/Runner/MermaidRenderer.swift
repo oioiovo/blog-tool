@@ -48,12 +48,8 @@ final class MermaidRenderer: NSObject, WKNavigationDelegate {
       let web = WKWebView(frame: NSRect(x: 0, y: 0, width: 1600, height: 800), configuration: config)
       view = web
       web.navigationDelegate = self
-      web.loadHTMLString("""
-        <!doctype html><meta charset="utf-8">
-        <meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'; img-src data:">
-        <style>body{margin:0;font-family:system-ui,sans-serif}svg{display:block}</style>
-        <body><div id="chart"></div></body>
-        """, baseURL: nil)
+      web.loadFileURL(assets.appendingPathComponent("macos.html"),
+                      allowingReadAccessTo: assets.deletingLastPathComponent())
     } catch {
       finish(.failure(error))
     }

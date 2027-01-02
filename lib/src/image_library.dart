@@ -89,7 +89,7 @@ class ImageLibrary extends StatelessWidget {
                   const SizedBox(width: 4),
                   Text(
                     '${entry.value.count}',
-                    style: mono(size: 11, color: context.tone.mutedFg),
+                    style: sans(size: 11, color: context.tone.mutedFg),
                   ),
                 ],
               ),
@@ -241,7 +241,7 @@ class _ViewerState extends State<_Viewer> {
                         message: path,
                         child: Text(
                           path,
-                          style: mono(size: 13),
+                          style: sans(size: 13),
                           maxLines: 1,
                           overflow: TextOverflow.ellipsis,
                         ),
@@ -277,7 +277,7 @@ class _ViewerState extends State<_Viewer> {
                       icon: const Icon(Icons.chevron_left),
                       onPressed: index > 0 ? () => move(-1) : null,
                     ),
-                    Text('${index + 1} / $count', style: mono(size: 12)),
+                    Text('${index + 1} / $count', style: sans(size: 12)),
                     IconButton(
                       tooltip: '下一张',
                       icon: const Icon(Icons.chevron_right),

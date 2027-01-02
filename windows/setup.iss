@@ -1,4 +1,4 @@
-#define AppVersion GetEnv("BLOG_VERSION")
+﻿#define AppVersion GetEnv("BLOG_VERSION")
 #define AppDir "..\build\windows\x64\runner\Release"
 [Setup]
 AppId=com.oioiovo.blogAdmin
@@ -20,6 +20,10 @@ Compression=lzma2
 SolidCompression=yes
 WizardStyle=modern
 CloseApplications=yes
+AppMutex=com.oioiovo.blogAdmin.Running
+
+[Messages]
+ConfirmUninstall=确定卸载 %1 并永久删除本机应用数据吗？%n%n安装版与便携版共用的本地仓库、未发布修改、草稿、回收站、登录信息和设置都将删除。请先备份需要保留的内容。%n%n不会删除 GitHub 上的仓库或已上传的内容。
 
 [Tasks]
 Name: "desktopicon"; Description: "{cm:CreateDesktopIcon}"; Flags: unchecked
@@ -35,7 +39,27 @@ Name: "{userdesktop}\Blog Tool"; Filename: "{app}\blog_admin.exe"; Tasks: deskto
 [Run]
 Filename: "{app}\blog_admin.exe"; Description: "{cm:LaunchProgram,Blog Tool}"; Flags: postinstall nowait skipifsilent
 
+[UninstallDelete]
+; Only remove directories owned by this app. Never recurse into vendor roots.
+Type: filesandordirs; Name: "{userappdata}\com.oioiovo\blog_admin\BlogAdmin"
+Type: files; Name: "{userappdata}\com.oioiovo\blog_admin\flutter_secure_storage.dat"
+Type: dirifempty; Name: "{userappdata}\com.oioiovo\blog_admin"
+Type: dirifempty; Name: "{userappdata}\com.oioiovo"
+Type: filesandordirs; Name: "{localappdata}\BlogAdmin\WebView2"
+Type: dirifempty; Name: "{localappdata}\BlogAdmin"
+
 [Code]
+procedure CurUninstallStepChanged(CurUninstallStep: TUninstallStep);
+var LayoutKey: String;
+begin
+  if CurUninstallStep = usPostUninstall then begin
+    LayoutKey := 'Software\oioiovo\BlogAdmin';
+    RegDeleteValue(HKCU, LayoutKey, 'WindowSize');
+    RegDeleteValue(HKCU, LayoutKey, 'WindowStateV1');
+    RegDeleteKeyIfEmpty(HKCU, LayoutKey);
+  end;
+end;
+
 function WebViewPresent(Root: Integer): Boolean;
 var Version: String;
 begin

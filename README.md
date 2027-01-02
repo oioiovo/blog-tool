@@ -4,7 +4,7 @@
 
 ## Windows 安装
 
-在 [Releases](https://github.com/oioiovo/blog-tool/releases) 下载 Windows x64 的 `setup.exe`。默认安装在当前用户目录，支持覆盖安装、开始菜单快捷方式和卸载。卸载会保留应用数据。使用便携版时，请将 ZIP 完整解压到单独的目录，保留所有 DLL、`data` 和 `preview` 子目录。
+在 [Releases](https://github.com/oioiovo/blog-tool/releases) 下载 Windows x64 的 `setup.exe`。默认安装在当前用户目录，支持覆盖安装、开始菜单快捷方式和卸载。覆盖升级保留数据。卸载会清理当前用户的本地仓库、未发布修改、草稿、回收站、设置、加密登录文件和 WebView2 缓存。安装版与便携版共用这些数据，卸载前请备份。静默卸载也执行清理，不会提示。卸载不会删除远端内容或撤销 GitHub 令牌。使用便携版时，请将 ZIP 完整解压到单独的目录，保留所有 DLL、`data` 和 `preview` 子目录。
 
 - 安装包和 ZIP 均随附 Visual C++ 运行库。安装程序在缺少 [WebView2 Runtime](https://developer.microsoft.com/microsoft-edge/webview2/) 时会调用微软引导程序联网安装。使用 ZIP 时需自行确保系统有该运行时。
 - 请安装 [Git for Windows](https://git-scm.com/downloads/win)。启动时依次检查 PATH、系统安装位置和当前用户安装位置，验证 Git 能运行且支持所需的 merge-tree 参数。安装后可点击「重试」。若变更了 PATH，请重新打开应用。
@@ -28,13 +28,13 @@ macOS 保留 App Sandbox，默认数据路径为 `~/Library/Containers/com.oioio
 
 macOS 和 Windows 的分屏和预览模式支持 Mermaid 围栏代码块。点击图表可放大，滚轮或双指缩放，拖动查看局部，按 Esc 关闭。语法错误时保留源码并显示诊断。其他平台暂时仅显示图表源码。
 
-内置 Mermaid 12.2.0 的浏览器发行文件和 MIT 许可证位于 `assets/mermaid/`。Mermaid 图表由 macOS WebKit 或 Windows WebView2 离线生成，不会上传到渲染服务。升级时同步替换 npm 包中的 `dist/mermaid.min.js` 和 `LICENSE`。修改原生桥接代码或引擎后请重新构建应用。
+内置 Mermaid 12.2.0 的浏览器发行文件和 MIT 许可证位于 `assets/mermaid/`。Mermaid 图表由 macOS WebKit 或 Windows WebView2 离线生成，不会上传到渲染服务。相同源码和主题的请求会合并，最多缓存 48 张 PNG（总计 24 MiB）。Windows 复用预览进程，空闲一分钟后释放，管道超时时自动切换到单次进程。运行 `dart tool/check_renderer.dart` 可检查连续渲染和超时恢复。升级时同步替换 npm 包中的 `dist/mermaid.min.js` 和 `LICENSE`。修改原生桥接代码或引擎后请重新构建应用。
 
 ## 窗口与主题
 
 应用跟随系统切换明暗主题。拖动文章侧栏右侧的分隔线可调整宽度，双击恢复默认宽度。窄窗口会临时缩小侧栏或切换为抽屉，放大窗口后恢复之前的宽度。侧栏宽度、收起状态、目录折叠和图片库展开状态保存在本机应用数据目录的 `layout.json`，不随博客同步。
 
-macOS 使用系统窗口自动保存机制，Windows 在当前用户注册表中记录常规窗口尺寸，Linux 保存到用户配置目录的 `window.ini`。
+macOS 使用系统窗口自动保存机制，Windows 在当前用户注册表中记录窗口所在显示器、位置、常规尺寸和最大化状态。最小化退出后会恢复到最小化前的状态。显示器断开时回到主屏，并按当前缩放比例限制在可用区域内。Linux 保存到用户配置目录的 `window.ini`。
 
 ## 文章工作区
 
@@ -95,7 +95,7 @@ flutter test
 
 同步测试使用临时本地裸仓库和两个客户端，不向真实的 GitHub 仓库推送。
 
-Windows x64 构建需要 Visual Studio C++ 桌面工具和 .NET Framework 4.8。CMake 下载并校验 WebView2 SDK，编译独立的预览程序。CI 使用 Inno Setup 6 制作安装包。原生验收脚本仅在全新的 GitHub 托管运行器执行，检查安装、中文路径、实际 WebView2 渲染、非法输入恢复、覆盖安装、匿名克隆、重启同步和卸载后数据保留。验收文章仅写入运行器的本地副本。
+Windows x64 构建需要 Visual Studio C++ 桌面工具和 .NET Framework 4.8。CMake 下载并校验 WebView2 SDK，编译独立的预览程序。CI 使用 Inno Setup 6 制作安装包。原生验收脚本仅在全新的 GitHub 托管运行器执行，检查安装、中文路径、实际 WebView2 渲染、非法输入恢复、覆盖安装、匿名克隆、重启同步和覆盖升级保留数据及卸载清理范围。验收文章仅写入运行器的本地副本。
 
 ## 自动构建与发布
 
@@ -111,3 +111,12 @@ git push origin v1.0.1
 ```
 
 标签触发的双平台构建都成功后，工作流校验两个 ZIP 和安装包并创建 GitHub Release，附带 SHA256SUMS.txt。发布使用仓库内置 GITHUB_TOKEN，无需配置个人令牌。博客网站仍由博客仓库单独部署。
+
+
+### 跨平台文件名
+
+导入图片时自动处理 Windows 设备名和同名文件，文件主名最多保留 60 个字符。上传草稿及发布前检查 Git 目录树，包括文件及目录大小写冲突、Windows 非法字符、设备名、尾部空格或句点、超过 255 字节的路径分段及长度达到 260 的仓库相对路径。实际可用路径长度也取决于设备的应用目录和系统设置。检查失败时保留本地文件，不更新远端。
+
+### 内置字体
+
+界面和预览正文使用 Geist，Markdown 编辑区与代码使用 JetBrains Mono，中文均回退到 Noto Sans SC。Mermaid 离线加载同一份 Geist 和 Noto Sans SC。字体来自 Google Fonts 的 [Geist](https://github.com/google/fonts/tree/main/ofl/geist)、[JetBrains Mono](https://github.com/google/fonts/tree/main/ofl/jetbrainsmono) 和 [Noto Sans SC](https://github.com/google/fonts/tree/main/ofl/notosanssc)，对应的 SIL OFL 1.1 许可证随字体一同打包在 `assets/fonts/`。

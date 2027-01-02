@@ -1,5 +1,3 @@
-import 'dart:io';
-
 import 'package:flutter/material.dart';
 import 'package:flutter_markdown/flutter_markdown.dart';
 
@@ -29,12 +27,9 @@ extension AppColors on BuildContext {
   Tone get tone => Tone(Theme.of(this).brightness == Brightness.dark);
 }
 
-/// 等宽字体按平台选择，避免依赖额外字体资源
-final String monoFont = Platform.isWindows
-    ? 'Consolas'
-    : Platform.isMacOS
-    ? 'Menlo'
-    : 'DejaVu Sans Mono';
+const uiFont = 'Geist';
+const monoFont = 'JetBrains Mono';
+const chineseFallback = ['Noto Sans SC'];
 
 TextStyle mono({
   double size = 13,
@@ -43,6 +38,7 @@ TextStyle mono({
   double? height,
 }) => TextStyle(
   fontFamily: monoFont,
+  fontFamilyFallback: chineseFallback,
   fontSize: size,
   color: color,
   fontWeight: weight,
@@ -54,8 +50,14 @@ TextStyle sans({
   Color? color,
   FontWeight weight = FontWeight.w400,
   double? height,
-}) =>
-    TextStyle(fontSize: size, color: color, fontWeight: weight, height: height);
+}) => TextStyle(
+  fontFamily: uiFont,
+  fontFamilyFallback: chineseFallback,
+  fontSize: size,
+  color: color,
+  fontWeight: weight,
+  height: height,
+);
 
 OutlineInputBorder _outline(Color color) => OutlineInputBorder(
   borderRadius: BorderRadius.circular(6),
@@ -77,6 +79,8 @@ ThemeData buildTheme({Brightness brightness = Brightness.light}) {
       );
   return ThemeData(
     useMaterial3: true,
+    fontFamily: uiFont,
+    fontFamilyFallback: chineseFallback,
     colorScheme: scheme,
     scaffoldBackgroundColor: tone.card,
     dividerColor: tone.border,
@@ -107,7 +111,7 @@ ThemeData buildTheme({Brightness brightness = Brightness.light}) {
     snackBarTheme: SnackBarThemeData(
       behavior: SnackBarBehavior.floating,
       backgroundColor: tone.primary,
-      contentTextStyle: mono(size: 13, color: tone.onPrimary),
+      contentTextStyle: sans(size: 13, color: tone.onPrimary),
     ),
     textButtonTheme: TextButtonThemeData(
       style: TextButton.styleFrom(foregroundColor: tone.primary),
@@ -195,14 +199,14 @@ Future<String?> promptText(
   return showDialog<String>(
     context: context,
     builder: (ctx) => AlertDialog(
-      title: Text(title, style: mono(size: 14, weight: FontWeight.w600)),
+      title: Text(title, style: sans(size: 14, weight: FontWeight.w600)),
       contentPadding: const EdgeInsets.fromLTRB(20, 12, 20, 8),
       content: SizedBox(
         width: 380,
         child: TextField(
           controller: controller,
           autofocus: true,
-          style: mono(size: 13),
+          style: sans(size: 13),
           decoration: InputDecoration(hintText: hint),
           onSubmitted: (value) => Navigator.of(ctx).pop(value),
         ),

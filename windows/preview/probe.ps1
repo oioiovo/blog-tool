@@ -15,7 +15,7 @@ if ($LASTEXITCODE -ne 0) { throw 'Cannot configure preview probe' }
 cmake --build "$root/build" --target INSTALL --config Release
 if ($LASTEXITCODE -ne 0) { throw 'Cannot compile preview probe' }
 New-Item -ItemType Directory -Path "$root/app/data/flutter_assets/assets" -Force | Out-Null
-Copy-Item assets/mermaid "$root/app/data/flutter_assets/assets/" -Recurse
+Copy-Item assets/fonts,assets/mermaid "$root/app/data/flutter_assets/assets/" -Recurse
 $start = [Diagnostics.ProcessStartInfo]::new("$root/app/preview/BlogPreview.exe")
 $start.UseShellExecute = $false
 $start.RedirectStandardInput = $true

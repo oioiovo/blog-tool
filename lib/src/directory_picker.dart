@@ -17,7 +17,7 @@ Future<String?> pickDirectory(
         insetPadding: const EdgeInsets.all(16),
         title: Text(
           moving ? '移动到目录' : '选择文章目录',
-          style: mono(size: 15, weight: FontWeight.w600),
+          style: sans(size: 15, weight: FontWeight.w600),
         ),
         titlePadding: const EdgeInsets.fromLTRB(20, 18, 20, 8),
         contentPadding: const EdgeInsets.symmetric(horizontal: 12),

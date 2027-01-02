@@ -42,6 +42,22 @@ void main() {
     await git(tmp.path, ['clone', origin, b]);
   });
   tearDown(() => tmp.deleteSync(recursive: true));
+  test('不兼容 Windows 的图片阻止草稿上传及正式发布，保留本地修改', () async {
+    final ws = await openDevice(a);
+    final before = await git(origin, ['show-ref']);
+    const path = 'public/images/bad?.png';
+    final image = File('${ws.repo.root}/$path')..createSync(recursive: true);
+    image.writeAsBytesSync([1, 2, 3]);
+    await ws.checkpoint();
+    final rejected = throwsA(
+      isA<SyncProblem>().having((e) => e.message, '错误', contains(path)),
+    );
+    await expectLater(ws.pushDrafts(defer), rejected);
+    await expectLater(ws.publish({path}, await ws.revision), rejected);
+    expect(await git(origin, ['show-ref']), before);
+    expect(image.readAsBytesSync(), [1, 2, 3]);
+  }, skip: Platform.isWindows);
+
   test('发布按最终快照检查重复 ID 和缺失内链，失败不更新远端', () async {
     final ws = await openDevice(a);
     final old = await git(origin, ['rev-parse', 'main']);

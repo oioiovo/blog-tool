@@ -686,7 +686,7 @@ class PostsViewState extends State<PostsView> {
       height: 34,
       child: Text(
         label,
-        style: mono(
+        style: sans(
           size: 13,
           color: danger ? context.tone.danger : context.tone.fg,
         ),
@@ -1050,14 +1050,14 @@ class PostsViewState extends State<PostsView> {
           Expanded(
             child: Text(
               dir.name,
-              style: mono(size: 12.5),
+              style: sans(size: 12.5),
               overflow: TextOverflow.ellipsis,
               maxLines: 1,
             ),
           ),
           Text(
             '${dir.count}',
-            style: mono(size: 11, color: context.tone.mutedFg),
+            style: sans(size: 11, color: context.tone.mutedFg),
           ),
         ],
       ),
@@ -1099,7 +1099,10 @@ class PostsViewState extends State<PostsView> {
       child: Row(
         children: [
           Icon(
-            Icons.description_outlined,
+            file.hidden
+                ? Icons.visibility_off_outlined
+                : Icons.description_outlined,
+            semanticLabel: file.hidden ? "已隐藏" : null,
             size: 16,
             color: active ? context.tone.primary : context.tone.mutedFg,
           ),
@@ -1148,7 +1151,7 @@ class PostsViewState extends State<PostsView> {
         ),
         child: Text(
           label,
-          style: mono(size: 12, color: context.tone.onPrimary),
+          style: sans(size: 12, color: context.tone.onPrimary),
         ),
       ),
     );
@@ -1173,7 +1176,7 @@ class PostsViewState extends State<PostsView> {
                 Expanded(
                   child: Text(
                     '~/images',
-                    style: mono(size: 11, color: context.tone.mutedFg),
+                    style: sans(size: 11, color: context.tone.mutedFg),
                   ),
                 ),
                 InkWell(
@@ -1185,7 +1188,7 @@ class PostsViewState extends State<PostsView> {
                     ),
                     child: Text(
                       '+ 上传',
-                      style: mono(size: 11, color: context.tone.primary),
+                      style: sans(size: 11, color: context.tone.primary),
                     ),
                   ),
                 ),

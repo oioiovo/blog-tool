@@ -4,6 +4,7 @@
 #include <flutter_windows.h>
 
 #include "resource.h"
+#include "window_bounds.h"
 
 namespace {
 
@@ -25,18 +26,55 @@ struct SavedWindowSize {
   DWORD height;
 };
 
-void SaveWindowSize(HWND hwnd) {
-  if (IsZoomed(hwnd) || IsIconic(hwnd)) return;
-  RECT frame{};
-  if (!GetWindowRect(hwnd, &frame)) return;
+struct WindowState {
+  wchar_t device[CCHDEVICENAME];
+  WindowBounds bounds;
+  DWORD maximized;
+};
+
+struct MonitorSearch {
+  const wchar_t* device;
+  HMONITOR result;
+};
+
+BOOL CALLBACK MatchMonitor(HMONITOR monitor, HDC, LPRECT, LPARAM data) {
+  auto* search = reinterpret_cast<MonitorSearch*>(data);
+  MONITORINFOEXW info{};
+  info.cbSize = sizeof(info);
+  if (GetMonitorInfoW(monitor, &info) &&
+      lstrcmpiW(info.szDevice, search->device) == 0) {
+    search->result = monitor;
+    return FALSE;
+  }
+  return TRUE;
+}
+
+void SaveWindowState(HWND hwnd, bool last_maximized) {
+  WINDOWPLACEMENT placement{};
+  placement.length = sizeof(placement);
   const auto monitor = MonitorFromWindow(hwnd, MONITOR_DEFAULTTONEAREST);
+  MONITORINFOEXW info{};
+  info.cbSize = sizeof(info);
+  if (!GetWindowPlacement(hwnd, &placement) || !GetMonitorInfoW(monitor, &info)) {
+    return;
+  }
   const int dpi = static_cast<int>(FlutterDesktopGetDpiForMonitor(monitor));
   if (dpi <= 0) return;
-  const SavedWindowSize saved{
-      static_cast<DWORD>(MulDiv(frame.right - frame.left, 96, dpi)),
-      static_cast<DWORD>(MulDiv(frame.bottom - frame.top, 96, dpi))};
-  RegSetKeyValueW(HKEY_CURRENT_USER, kLayoutKey, L"WindowSize", REG_BINARY,
-                  &saved, sizeof(saved));
+
+  // rcNormalPosition uses workspace coordinates, even while maximized.
+  // Retain the offset from the work area, not a virtual desktop position.
+  const RECT& r = placement.rcNormalPosition;
+  WindowState state{};
+  CopyMemory(state.device, info.szDevice, sizeof(state.device));
+  state.bounds = {MulDiv(r.left - info.rcMonitor.left, 96, dpi),
+                  MulDiv(r.top - info.rcMonitor.top, 96, dpi),
+                  MulDiv(r.right - r.left, 96, dpi),
+                  MulDiv(r.bottom - r.top, 96, dpi)};
+  if (!state.bounds.Valid()) return;
+  state.maximized = IsIconic(hwnd) ? (last_maximized ? 1u : 0u)
+                                   : (IsZoomed(hwnd) ? 1u : 0u);
+  RegSetKeyValueW(HKEY_CURRENT_USER, kLayoutKey, L"WindowStateV1", REG_BINARY,
+                  &state, sizeof(state));
 }
 
 /// Registry key for app theme preference.
@@ -51,12 +89,6 @@ constexpr const wchar_t kGetPreferredBrightnessRegValue[] = L"AppsUseLightTheme"
 static int g_active_window_count = 0;
 
 using EnableNonClientDpiScaling = BOOL __stdcall(HWND hwnd);
-
-// Scale helper to convert logical scaler values to physical using passed in
-// scale factor
-int Scale(int source, double scale_factor) {
-  return static_cast<int>(source * scale_factor);
-}
 
 // Dynamically loads the |EnableNonClientDpiScaling| from the User32 module.
 // This API is only needed for PerMonitor V1 awareness mode.
@@ -149,37 +181,46 @@ bool Win32Window::Create(const std::wstring& title,
   const wchar_t* window_class =
       WindowClassRegistrar::GetInstance()->GetWindowClass();
 
-  const POINT target_point = {static_cast<LONG>(origin.x),
-                              static_cast<LONG>(origin.y)};
-  HMONITOR monitor = MonitorFromPoint(target_point, MONITOR_DEFAULTTONEAREST);
-  UINT dpi = FlutterDesktopGetDpiForMonitor(monitor);
-  double scale_factor = dpi / 96.0;
-
-  int width = Scale(size.width, scale_factor);
-  int height = Scale(size.height, scale_factor);
-  SavedWindowSize saved{};
-  DWORD bytes = sizeof(saved);
-  if (RegGetValueW(HKEY_CURRENT_USER, kLayoutKey, L"WindowSize", RRF_RT_REG_BINARY,
-                   nullptr, &saved, &bytes) == ERROR_SUCCESS && bytes == sizeof(saved)
-      && saved.width >= 320 && saved.height >= 300 && saved.width <= 32768
-      && saved.height <= 32768) {
-    width = Scale(static_cast<int>(saved.width), scale_factor);
-    height = Scale(static_cast<int>(saved.height), scale_factor);
+  HMONITOR monitor = MonitorFromPoint(POINT{0, 0}, MONITOR_DEFAULTTOPRIMARY);
+  WindowBounds bounds{static_cast<int>(origin.x), static_cast<int>(origin.y),
+                      static_cast<int>(size.width), static_cast<int>(size.height)};
+  maximized_ = false;
+  WindowState state{};
+  DWORD bytes = sizeof(state);
+  if (RegGetValueW(HKEY_CURRENT_USER, kLayoutKey, L"WindowStateV1", RRF_RT_REG_BINARY,
+                   nullptr, &state, &bytes) == ERROR_SUCCESS &&
+      bytes == sizeof(state) && state.bounds.Valid() && state.maximized <= 1 &&
+      state.device[0] && state.device[CCHDEVICENAME - 1] == 0) {
+    MonitorSearch search{state.device, nullptr};
+    EnumDisplayMonitors(nullptr, nullptr, MatchMonitor,
+                        reinterpret_cast<LPARAM>(&search));
+    if (search.result) monitor = search.result;
+    bounds = state.bounds;
+    maximized_ = state.maximized != 0;
+  } else {
+    // Migrate the size saved by earlier versions on first launch.
+    SavedWindowSize old{};
+    bytes = sizeof(old);
+    if (RegGetValueW(HKEY_CURRENT_USER, kLayoutKey, L"WindowSize", RRF_RT_REG_BINARY,
+                     nullptr, &old, &bytes) == ERROR_SUCCESS && bytes == sizeof(old) &&
+        old.width >= 320 && old.height >= 300 &&
+        old.width <= 32768 && old.height <= 32768) {
+      bounds.width = static_cast<int>(old.width);
+      bounds.height = static_cast<int>(old.height);
+    }
   }
   MONITORINFO info{};
   info.cbSize = sizeof(info);
-  if (GetMonitorInfo(monitor, &info)) {
-    const RECT& area = info.rcWork;
-    const int max_width = area.right - area.left - Scale(origin.x, scale_factor);
-    const int max_height = area.bottom - area.top - Scale(origin.y, scale_factor);
-    if (width > max_width) width = max_width;
-    if (height > max_height) height = max_height;
+  if (GetMonitorInfoW(monitor, &info)) {
+    const RECT& work = info.rcWork;
+    bounds = bounds.Fit(work.left, work.top, work.right - work.left,
+                        work.bottom - work.top,
+                        static_cast<int>(FlutterDesktopGetDpiForMonitor(monitor)));
   }
 
   HWND window = CreateWindow(
       window_class, title.c_str(), WS_OVERLAPPEDWINDOW,
-      Scale(origin.x, scale_factor), Scale(origin.y, scale_factor),
-      width, height,
+      bounds.x, bounds.y, bounds.width, bounds.height,
       nullptr, nullptr, GetModuleHandle(nullptr), this);
 
   if (!window) {
@@ -192,7 +233,7 @@ bool Win32Window::Create(const std::wstring& title,
 }
 
 bool Win32Window::Show() {
-  return ShowWindow(window_handle_, SW_SHOWNORMAL);
+  return ShowWindow(window_handle_, maximized_ ? SW_SHOWMAXIMIZED : SW_SHOWNORMAL);
 }
 
 // static
@@ -222,8 +263,9 @@ Win32Window::MessageHandler(HWND hwnd,
                             LPARAM const lparam) noexcept {
   switch (message) {
     case WM_EXITSIZEMOVE:
+    case WM_QUERYENDSESSION:
     case WM_CLOSE:
-      SaveWindowSize(hwnd);
+      SaveWindowState(hwnd, maximized_);
       break;
     case WM_DESTROY:
       window_handle_ = nullptr;
@@ -244,6 +286,12 @@ Win32Window::MessageHandler(HWND hwnd,
       return 0;
     }
     case WM_SIZE: {
+      // Ignore the hidden window's initial WM_SIZE and preserve the last
+      // visible state while minimized, including during shutdown.
+      if (IsWindowVisible(hwnd) &&
+          (wparam == SIZE_MAXIMIZED || wparam == SIZE_RESTORED)) {
+        maximized_ = wparam == SIZE_MAXIMIZED;
+      }
       RECT rect = GetClientArea();
       if (child_content_ != nullptr) {
         // Size and position the child window.

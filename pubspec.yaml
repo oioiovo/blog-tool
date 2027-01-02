@@ -63,6 +63,19 @@ flutter:
   assets:
     - assets/icon.png
     - assets/mermaid/
+    - assets/fonts/Geist-OFL.txt
+    - assets/fonts/JetBrainsMono-OFL.txt
+    - assets/fonts/NotoSansSC-OFL.txt
+  fonts:
+    - family: Geist
+      fonts:
+        - asset: assets/fonts/Geist.ttf
+    - family: Noto Sans SC
+      fonts:
+        - asset: assets/fonts/NotoSansSC.ttf
+    - family: JetBrains Mono
+      fonts:
+        - asset: assets/fonts/JetBrainsMono.ttf
 
   # The following line ensures that the Material Icons font is
   # included with your application, so that you can use the icons in

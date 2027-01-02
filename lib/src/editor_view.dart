@@ -57,6 +57,10 @@ class EditorViewState extends State<EditorView> {
   late final TextEditingController _slug;
   late final TextEditingController _date;
   late final TextEditingController _tags;
+  late final _visibility = TextEditingController(
+    text: widget.doc?.hidden == true ? 'hidden' : 'public',
+  );
+  bool get _hidden => _visibility.text == 'hidden';
   late final TextEditingController _dir;
   late final TextEditingController _content;
 
@@ -69,6 +73,7 @@ class EditorViewState extends State<EditorView> {
     _tags,
     _dir,
     _content,
+    _visibility,
   ];
   late List<String> _saved;
   void _snapshot() {
@@ -90,7 +95,9 @@ class EditorViewState extends State<EditorView> {
   Timer? _timer;
   late final File? _draft;
   List<String>? _recover;
-  List<String> get _values => [for (final c in _fields) c.text];
+  String get _draftJson => jsonEncode({
+    'fields': [for (final c in _fields) c.text],
+  });
   bool saveDraftForClose() {
     if (_draft == null || _recover != null) {
       widget.onToast('请先保存或处理自动草稿');
@@ -98,8 +105,7 @@ class EditorViewState extends State<EditorView> {
     }
     _persist();
     try {
-      if (_draft.existsSync() &&
-          _draft.readAsStringSync() == jsonEncode(_values)) {
+      if (_draft.existsSync() && _draft.readAsStringSync() == _draftJson) {
         return true;
       }
     } on FileSystemException {
@@ -118,9 +124,7 @@ class EditorViewState extends State<EditorView> {
         return;
       }
       file.parent.createSync(recursive: true);
-      File(
-        '${file.path}.tmp',
-      ).writeAsStringSync(jsonEncode(_values), flush: true);
+      File('${file.path}.tmp').writeAsStringSync(_draftJson, flush: true);
       File('${file.path}.tmp').renameSync(file.path);
     } on FileSystemException {
       widget.onToast('自动保存失败，请手动保存');
@@ -143,8 +147,11 @@ class EditorViewState extends State<EditorView> {
   @override
   void reassemble() {
     super.reassemble();
-    if (_saved.length == 7) _saved.removeAt(5);
-    if (_recover?.length == 7) _recover!.removeAt(5);
+    if (_saved.length == 6) {
+      _saved.add(_visibility.text);
+      _recover?.add(_visibility.text);
+      _visibility.addListener(_onContentChanged);
+    }
   }
 
   bool get _dirty =>
@@ -171,10 +178,17 @@ class EditorViewState extends State<EditorView> {
     );
     if (_draft?.existsSync() ?? false) {
       try {
-        final values = (jsonDecode(_draft!.readAsStringSync()) as List)
-            .cast<String>();
-        // 旧草稿的第六项是手写摘要，最后一项才是正文。
-        if (values.length == 7) values.removeAt(5);
+        final draft = jsonDecode(_draft!.readAsStringSync());
+        final fields = draft is Map ? draft['fields'] : draft;
+        if (fields is! List || fields.any((v) => v is! String)) {
+          throw const FormatException('草稿格式错误');
+        }
+        final values = fields.cast<String>();
+        if (draft is List) {
+          // 旧版数组草稿可能含摘要，没有可见性设置，沿用原文状态。
+          if (values.length == 7) values.removeAt(5);
+          if (values.length == 6) values.add(_visibility.text);
+        }
         if (values.length == _fields.length) {
           _recover = values;
           WidgetsBinding.instance.addPostFrameCallback((_) {
@@ -201,6 +215,7 @@ class EditorViewState extends State<EditorView> {
     _slug.dispose();
     _date.dispose();
     _tags.dispose();
+    _visibility.dispose();
     _dir.dispose();
     _bodyFocus.dispose();
     _content.dispose();
@@ -300,6 +315,7 @@ class EditorViewState extends State<EditorView> {
         tags: parseTags(_tags.text),
         dir: widget.doc?.category ?? widget.newDir,
       );
+      doc.hidden = _hidden;
       widget.repo.writePost(
         doc,
         oldDir: widget.doc?.dir,
@@ -550,6 +566,21 @@ class EditorViewState extends State<EditorView> {
                 tooltip: '文章操作',
                 onSelected: _articleAction,
                 itemBuilder: (_) => [
+                  PopupMenuItem(
+                    value: 'visibility',
+                    child: Row(
+                      children: [
+                        Icon(
+                          _hidden
+                              ? Icons.visibility_outlined
+                              : Icons.visibility_off_outlined,
+                          size: 17,
+                        ),
+                        const SizedBox(width: 10),
+                        Text(_hidden ? '恢复公开展示' : '在博客中隐藏'),
+                      ],
+                    ),
+                  ),
                   if (widget.doc case final doc?) ...[
                     _linkItem('id', Icons.tag, '复制文章 ID', doc.slug),
                     _linkItem(
@@ -611,7 +642,7 @@ class EditorViewState extends State<EditorView> {
           children: [
             Icon(icon, size: 14, color: color),
             const SizedBox(width: 5),
-            Text(label, style: mono(size: 12, color: color)),
+            Text(label, style: sans(size: 12, color: color)),
           ],
         ),
       ),
@@ -692,6 +723,13 @@ class EditorViewState extends State<EditorView> {
   }
 
   Future<void> _articleAction(String action) async {
+    if (action == 'visibility') {
+      _visibility.text = _hidden ? 'public' : 'hidden';
+      widget.onToast(
+        _hidden ? '保存并发布后，博客将隐藏此文。公开仓库仍可查看源码。' : '保存并发布后，博客将恢复展示此文',
+      );
+      return;
+    }
     if (action == 'delete') {
       await _delete();
       return;
@@ -756,6 +794,11 @@ class EditorViewState extends State<EditorView> {
             ),
           ),
           const SizedBox(height: 6),
+          if (_hidden)
+            Text(
+              '已设为隐藏 · 发布后不在博客展示',
+              style: sans(size: 12, color: context.tone.mutedFg),
+            ),
           TagEditor(
             tags: parseTags(_tags.text),
             suggestions: widget.repo.tagSuggestions,
@@ -921,7 +964,7 @@ class EditorViewState extends State<EditorView> {
       ),
       child: Text(
         '$reason：$ref',
-        style: mono(size: 12, color: context.tone.mutedFg),
+        style: sans(size: 12, color: context.tone.mutedFg),
       ),
     );
   }

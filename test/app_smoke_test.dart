@@ -185,6 +185,30 @@ void main() {
     expect(repo.readPost('notes', 'hello').tags, ['Android', '系统设计']);
   });
 
+  testWidgets('隐藏和恢复公开展示保留文章 ID', (tester) async {
+    await pumpApp(tester);
+    await tester.tap(find.text('Hello World'));
+    await tester.pumpAndSettle();
+    final repo = BlogRepo(tmp.path);
+    final original = repo.readPost('notes', 'hello');
+    for (final hidden in [true, false]) {
+      await tester.tap(find.byTooltip('文章操作'));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text(hidden ? '在博客中隐藏' : '恢复公开展示'));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('保存'));
+      await tester.pumpAndSettle();
+      final saved = repo.readPost('notes', 'hello');
+      expect(saved.hidden, hidden);
+      expect(saved.slug, original.slug);
+      expect(saved.content, original.content);
+      expect(
+        find.byIcon(Icons.visibility_off_outlined),
+        hidden ? findsOneWidget : findsNothing,
+      );
+    }
+  });
+
   testWidgets('未保存的文章可从自动草稿恢复，保存后清理草稿', (tester) async {
     await pumpApp(tester);
     await tester.tap(find.text('Hello World'));
@@ -207,7 +231,8 @@ void main() {
     await tester.tap(find.text('保留草稿并关闭'));
     await tester.pumpAndSettle();
     final draft = recovery.listSync().single as File;
-    final values = jsonDecode(draft.readAsStringSync()) as List;
+    final values = jsonDecode(draft.readAsStringSync())['fields'] as List;
+    values.removeLast(); // 模拟没有可见性设置的旧草稿
     expect(values, hasLength(6));
     values.insert(5, '旧草稿摘要');
     draft.writeAsStringSync(jsonEncode(values));

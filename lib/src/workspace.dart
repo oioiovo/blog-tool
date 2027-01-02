@@ -8,6 +8,7 @@ import 'git_executable.dart';
 import 'merge_content.dart';
 import 'repo.dart';
 import 'publish_check.dart';
+import 'portable_paths.dart';
 
 const _scope = [
   'content/posts',
@@ -601,6 +602,7 @@ class Workspace {
         : await _selectedTree(base, changes);
     if (previous.isEmpty && changes.isEmpty) throw SyncProblem('没有可上传的草稿');
     if (previous.isEmpty || tree != await _git.ref('$previous^{tree}')) {
+      await _portableFiles(tree);
       final next = await _commit(tree, [
         if (previous.isNotEmpty) previous,
         base,
@@ -683,7 +685,7 @@ class Workspace {
 
   Future<String> get revision => _git.ref('HEAD');
 
-  Future<void> _validate(String tree, Set<String> paths) async {
+  Future<List<String>> _portableFiles(String tree) async {
     final names = await _files([
       'ls-tree',
       '-r',
@@ -693,6 +695,16 @@ class Workspace {
       '--',
       ..._scope,
     ]);
+    try {
+      checkPortablePaths(names);
+    } on FormatException catch (e) {
+      throw SyncProblem(e.message);
+    }
+    return names;
+  }
+
+  Future<void> _validate(String tree, Set<String> paths) async {
+    final names = await _portableFiles(tree);
     final checks = PublishCheck();
     for (final name in names) {
       if (name.endsWith('.json') && paths.contains(name)) {

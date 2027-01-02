@@ -14,9 +14,9 @@ sealed class PreviewWindow : Form {
 }
 
 static class Renderer {
-    const string Page = "https://preview.invalid/windows.html";
+    const string Page = "https://preview.invalid/mermaid/windows.html";
     static readonly JavaScriptSerializer Json = new JavaScriptSerializer { MaxJsonLength = 33554432 };
-    static readonly StreamWriter Output = new StreamWriter(Console.OpenStandardOutput(), new UTF8Encoding(false)) { AutoFlush = true };
+    static readonly StreamWriter Output = new StreamWriter(Console.OpenStandardOutput(), new UTF8Encoding(false)) { AutoFlush = true, NewLine = "\n" };
     static CoreWebView2Controller controller;
     static TaskCompletionSource<string> pending;
 
@@ -46,7 +46,7 @@ static class Renderer {
 
     static async Task Run(Form host) {
         var assets = Path.GetFullPath(Path.Combine(AppDomain.CurrentDomain.BaseDirectory,
-            @"..\data\flutter_assets\assets\mermaid"));
+            @"..\data\flutter_assets\assets"));
         var profile = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),
             "BlogAdmin", "WebView2");
         Log("creating environment");
@@ -72,7 +72,15 @@ static class Renderer {
             else pending.TrySetResult(message);
         };
         Log("navigating");
-        web.ProcessFailed += (s, e) => Log("process failed: " + e.ProcessFailedKind);
+        web.ProcessFailed += (s, e) => {
+            Log("process failed: " + e.ProcessFailedKind);
+            if (e.ProcessFailedKind == CoreWebView2ProcessFailedKind.RenderProcessExited ||
+                e.ProcessFailedKind == CoreWebView2ProcessFailedKind.BrowserProcessExited) {
+                ready.TrySetResult(false);
+                if (pending != null) pending.TrySetException(new IOException("WebView2 渲染进程已退出"));
+                else host.Close();
+            }
+        };
         web.Navigate(Page);
         if (!await ready.Task) throw new IOException("无法加载本地预览页面");
         Log("loaded");

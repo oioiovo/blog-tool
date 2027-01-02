@@ -1,3 +1,13 @@
+let chartFonts
+async function loadChartFonts() {
+  const faces = [
+    new FontFace('Geist', 'url(../fonts/Geist.ttf)', { weight: '100 900' }),
+    new FontFace('Noto Sans SC', 'url(../fonts/NotoSansSC.ttf)', { weight: '100 900' })
+  ]
+  await Promise.all(faces.map(face => face.load()))
+  for (const face of faces) document.fonts.add(face)
+}
+
 // Match the site's base theme, including sequence-specific colors.
 async function drawChart(source, dark) {
   const fg = dark ? '#e4e8ed' : '#171f2e'
@@ -11,9 +21,15 @@ async function drawChart(source, dark) {
   document.body.style.background = card
   chart.replaceChildren()
   try {
+    // Mermaid measures labels before drawing the SVG.
+    if (!chartFonts) chartFonts = loadChartFonts().catch(error => {
+      chartFonts = null
+      throw error
+    })
+    await chartFonts
     mermaid.initialize({
       startOnLoad: false, securityLevel: 'strict', suppressErrorRendering: true,
-      theme: 'base', fontFamily: 'system-ui, sans-serif',
+      theme: 'base', fontFamily: 'Geist, Noto Sans SC, sans-serif',
       themeVariables: {
         fontSize: '14px', background: card, primaryColor: fill, primaryTextColor: fg,
         primaryBorderColor: border, secondaryColor: fill, secondaryTextColor: fg,

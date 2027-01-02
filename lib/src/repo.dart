@@ -7,6 +7,7 @@ import 'dart:math';
 import 'package:path/path.dart' as p;
 
 import 'doc.dart';
+import 'portable_paths.dart';
 
 /// 博客仓库访问层：所有读写都走 dart:io，不依赖本地 HTTP 服务。
 class BlogRepo {
@@ -107,6 +108,7 @@ class BlogRepo {
               dir: physical,
               fileSlug: doc.fileSlug,
               title: doc.title,
+              hidden: doc.hidden,
               slug: doc.slug,
               date: doc.date,
             ),
@@ -377,16 +379,22 @@ class BlogRepo {
 
   String saveImage(String name, List<int> bytes) {
     final dir = Directory(imagesPath)..createSync(recursive: true);
-    var candidate = p.basename(name);
-    for (var i = 1; File(p.join(dir.path, candidate)).existsSync(); i++) {
-      if (listEquals(
-        File(p.join(dir.path, candidate)).readAsBytesSync(),
-        bytes,
-      )) {
-        return candidate;
+    final stem = imageStem(p.posix.basenameWithoutExtension(name));
+    final ext = p.posix.extension(name);
+    final existing = {
+      for (final entry in dir.listSync(followLinks: false))
+        p.basename(entry.path).toLowerCase(): entry,
+    };
+    var candidate = '$stem$ext';
+    for (var i = 1; ; i++) {
+      final entry = existing[candidate.toLowerCase()];
+      if (entry == null) break;
+      if (entry is File && listEquals(entry.readAsBytesSync(), bytes)) {
+        return p.basename(entry.path);
       }
-      candidate = '${p.basenameWithoutExtension(name)}-$i${p.extension(name)}';
+      candidate = '$stem-$i$ext';
     }
+    checkPortablePaths(['public/images/$candidate']);
     File(p.join(dir.path, candidate)).writeAsBytesSync(bytes);
     return candidate;
   }

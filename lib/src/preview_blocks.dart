@@ -111,6 +111,25 @@ class MermaidChart extends StatefulWidget {
 
 class _MermaidChartState extends State<MermaidChart> {
   static final _cache = <(String, bool), Uint8List>{};
+  static final _pending = <(String, bool), Future<Uint8List?>>{};
+  static int _cacheBytes = 0;
+
+  static Future<Uint8List?> _load((String, bool) key) async {
+    try {
+      final bytes = await _renderMermaid(key.$1, dark: key.$2);
+      if (bytes != null && bytes.isNotEmpty) {
+        _cache[key] = bytes;
+        _cacheBytes += bytes.length;
+        while (_cache.length > 48 || _cacheBytes > 24 * 1024 * 1024) {
+          _cacheBytes -= _cache.remove(_cache.keys.first)!.length;
+        }
+      }
+      return bytes;
+    } finally {
+      _pending.remove(key);
+    }
+  }
+
   Timer? _debounce;
   (String, bool)? _key;
   Uint8List? _image;
@@ -141,11 +160,10 @@ class _MermaidChartState extends State<MermaidChart> {
     }
     _debounce = Timer(const Duration(milliseconds: 280), () async {
       try {
-        final bytes = await _renderMermaid(key.$1, dark: key.$2);
-        if (bytes == null) throw const FormatException('图表为空');
+        final bytes =
+            _cache[key] ?? await _pending.putIfAbsent(key, () => _load(key));
+        if (bytes == null || bytes.isEmpty) throw const FormatException('图表为空');
         if (!mounted || key != _key) return;
-        _cache[key] = bytes;
-        if (_cache.length > 12) _cache.remove(_cache.keys.first);
         setState(() => _image = bytes);
       } catch (e) {
         if (!mounted || key != _key) return;
@@ -175,7 +193,7 @@ class _MermaidChartState extends State<MermaidChart> {
         children: [
           SelectableText(
             '图表渲染失败\n$_error',
-            style: mono(color: context.tone.danger, size: 12),
+            style: sans(color: context.tone.danger, size: 12),
           ),
           const SizedBox(height: 12),
           SelectableText(widget.source, style: mono(color: context.tone.fg)),
